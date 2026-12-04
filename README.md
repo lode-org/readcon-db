@@ -6,7 +6,7 @@ Part of the **readcon ecosystem** with [`readcon-core`](https://github.com/lode-
 
 | Crate / package | Role | Docs |
 |-----------------|------|------|
-| **[readcon-core](https://github.com/lode-org/readcon-core)** / **`readcon`** | CON interchange (parse/write/spec v2–v3). **XYZ/PDB/GRO → `ConFrame` via chemfiles** (`read_chemfiles*`), not ASE. Optional `to_ase` only for calculators. | Core README, `docs/orgmode/` |
+| **[readcon-core](https://github.com/lode-org/readcon-core)** / **`readcon`** | CON interchange (parse/write/spec v2–v4). **XYZ/PDB/GRO → `ConFrame` via chemfiles** (`read_chemfiles*`), not ASE. Optional `to_ase` only for calculators. | Core README, `docs/orgmode/` |
 | **readcon-db** / **`readcon_db`** (this repo) | mmap CON corpus: indexes (natoms, symbols, **energy range**, **forces/velocities/energy flags**), multi-reader, dedup. Blobs are **CON text** decoded with readcon-core. | [docs](https://lode-org.github.io/readcon-db/docs/), [`docs/orgmode/explanation/design.org`](docs/orgmode/explanation/design.org) |
 
 ASE is not on the CON or XYZ read path. Optional `to_ase` is calculator hand-off only.
@@ -95,17 +95,16 @@ Python `append_trajectory_frames` commits 64 frames at a time. `get_frame` retur
 - **H5MD interchange** — `export_h5md` / `collect_h5md` writes one
   `[T][N][3]` trajectory (CON stays authority). Engine dest is Å / ps /
   kJ mol^{-1} Angstrom^{-1}; velocity dest is `Angstrom ps-1`.
-  Velocities follow D10: v1, v2, and v3.0 frames use the natural unit
-  `(amu*angstrom^2/eV)^0.5` whatever the time label says; v3.1 frames use
-  `units.time` and fail when a velocities section has no `units.time`.
+  Velocities and the simulation clock use
+  `readcon_core::units::velocity_file_time_unit`. Below major 4 that unit
+  is the natural unit `(amu*angstrom^2/eV)^0.5`, whether or not
+  `units.time` is present. Major 4 uses `units.time`. A missing major-4
+  label is an error when the frame has a clock or velocities.
   `--velocity-time-unit`, Rust `H5mdCollectOpts`, the Python
   `velocity_time_unit` argument, and C `rkrdb_set_velocity_time_unit`
-  override that rule for a file that breaks it.
-  The simulation clock uses `units.time` when that key is present.
-  A v3.1 frame with `time` or `timestep` and no `units.time` is an error.
-  The same override supplies that missing clock unit.
-  A present `units.time` still scales the clock.
-  v1, v2, and v3.0 clocks with no `units.time` are read as `fs`.
+  are passed through to that function. They do not replace the unit it
+  assigns. Below major 4 they are ignored. At major 4 a different unit
+  is an error.
 - **Node-local drain/join** — `shard-ingest` then `drain` to a unique
   dest (`data.mdb` only, refuse overwrite), then `join-drained`.
   `compact-join` joins one sharded root (`open_existing`). Campaign

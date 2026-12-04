@@ -50,14 +50,12 @@ pub fn write_frame_extxyz<W: Write>(
     }
     writeln!(w)?;
 
-    for a in &frame.atom_data {
+    for (i, a) in frame.atom_data.iter().enumerate() {
+        let xyz = frame.xyz_at(i);
         write!(
             w,
             "{:<2} {:16.10} {:16.10} {:16.10}",
-            a.symbol,
-            a.x(),
-            a.y(),
-            a.z()
+            a.symbol, xyz[0], xyz[1], xyz[2]
         )?;
         if has_forces {
             let f = a.force().unwrap_or([0.0; 3]);

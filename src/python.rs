@@ -4,7 +4,7 @@ use std::sync::Arc;
 use pyo3::create_exception;
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyList};
 use readcon_core::iterators::ConFrameIterator;
 use readcon_core::types::ConFrame;
 use readcon_core::writer::FloatFormat;
@@ -225,12 +225,9 @@ impl PyConCorpus {
     /// Cooked H5MD interchange (h5py). CON text stays authority in the corpus.
     /// One `[T][N][3]` dataset per trajectory. Fixed N only.
     ///
-    /// `velocity_time_unit` overrides D10. Pass `fs` when a v1, v2, or v3.0
-    /// file really stored Angstrom/fs, or the natural unit
-    /// `(amu*angstrom^2/eV)^0.5` when a v3.1 file mislabeled that unit as `fs`.
-    /// The same string is the clock unit when a v3.1 frame has `time` or
-    /// `timestep` and no `units.time`. A present `units.time` still scales
-    /// the clock. v1, v2, and v3.0 clocks with no `units.time` are `fs`.
+    /// `velocity_time_unit` is passed to `velocity_file_time_unit`. Below
+    /// major 4 the clock and the velocities are the natural unit. Major 4
+    /// uses `units.time`, and a different override is an error.
     #[pyo3(signature = (traj_id, path, velocity_time_unit=None))]
     fn export_h5md(
         &self,
@@ -444,16 +441,18 @@ impl PyConCorpus {
     ///
     /// `readcon.write_con_string` turns each group into CON text. A
     /// `read_con` result is a `ConFrameList`, not a list. The writer reads
-    /// the stored frames, so a plain append does not build a Python frame
-    /// per index. When that stamp can hide the caller clock, the same
-    /// result is indexed and the label is corrected. The group is parsed
-    /// here and stored
+    /// the stored frames, so an unclocked frame does not build a Python
+    /// frame. Every clocked frame is inspected individually and aligned with
+    /// `decide_ingested_frame_clock`. The group is parsed here and stored
     /// with readcon-core `FloatFormat::RoundTrip`, whatever float format the
     /// installed `readcon` wheel writes by default. The first group is a new
     /// trajectory and each later group extends it. The return value is the
     /// number of frames in the trajectory after the last commit.
-    /// A pre-3.1 clock keeps its unit (`units.time`, or `fs`) and velocities
-    /// move into that unit. A v3.1 frame with `units.time` is stored as given.
+    /// A list, iterator, and `read_con` result take the same per-frame path.
+    /// Below major 4 the spec stays the caller's spec, and velocities stay
+    /// in the natural unit `velocity_file_time_unit` assigns. A major 3
+    /// minor 1 clock moves into that unit and updates `units.time` together
+    /// with the numbers. Major 4 keeps `units.time`.
     #[pyo3(signature = (traj_id, frames, source="memory"))]
     fn append_trajectory_frames(
         &self,
@@ -467,29 +466,6 @@ impl PyConCorpus {
             .map_err(|e| PyRuntimeError::new_err(format!("readcon required: {e}")))?;
         let mut total = 0u32;
         let mut started = false;
-        let flush = |text: &str, sources: &[Bound<'_, PyAny>], started: bool| -> PyResult<u32> {
-            let parsed: Result<Vec<ConFrame>, Error> = ConFrameIterator::new(text)
-                .map(|item| item.map_err(|e| Error::Parse(e.to_string())))
-                .collect();
-            let mut frames = parsed.map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-            align_ingested_frames(py, sources, &mut frames)?;
-            let result = if started {
-                self.inner.extend_trajectory_frames_with_float_format(
-                    traj_id,
-                    &frames,
-                    source,
-                    FloatFormat::RoundTrip,
-                )
-            } else {
-                self.inner.append_trajectory_frames_with_float_format(
-                    traj_id,
-                    &frames,
-                    source,
-                    FloatFormat::RoundTrip,
-                )
-            };
-            result.map_err(|e| PyRuntimeError::new_err(e.to_string()))
-        };
         // A sequence is serialized in place, 64 frames at a time. Iterating a
         // `read_con` result builds a Python frame per index and keeps it.
         if let Ok(n) = frames.len() {
@@ -506,10 +482,16 @@ impl PyConCorpus {
                     .call_method("write_con_string", (frames.clone(),), Some(&kwargs))
                     .and_then(|v| v.extract())
                     .map_err(|e| PyRuntimeError::new_err(format!("write_con_string: {e}")))?;
-                // A list or tuple already holds frames. A `ConFrameList` is
-                // indexed only when the stamp can disagree with its clock.
-                let sources = caller_clock_sources(readcon.as_any(), &frames, start, stop, &text)?;
-                total = flush(&text, &sources, started)?;
+                total = flush_ingested_chunk(
+                    py,
+                    &self.inner,
+                    traj_id,
+                    source,
+                    &text,
+                    stop - start,
+                    started,
+                    |offset| frames.get_item(start + offset),
+                )?;
                 started = true;
                 start = stop;
             }
@@ -524,9 +506,16 @@ impl PyConCorpus {
                     .call_method1("write_con_string", (list,))
                     .and_then(|v| v.extract())
                     .map_err(|e| PyRuntimeError::new_err(format!("write_con_string: {e}")))?;
-                let sources: Vec<Bound<'_, PyAny>> =
-                    chunk.iter().map(|item| item.bind(py).clone()).collect();
-                total = flush(&text, &sources, started)?;
+                total = flush_ingested_chunk(
+                    py,
+                    &self.inner,
+                    traj_id,
+                    source,
+                    &text,
+                    chunk.len(),
+                    started,
+                    |offset| Ok(chunk[offset].bind(py).clone()),
+                )?;
                 started = true;
                 chunk.clear();
             }
@@ -537,18 +526,25 @@ impl PyConCorpus {
                 .call_method1("write_con_string", (list,))
                 .and_then(|v| v.extract())
                 .map_err(|e| PyRuntimeError::new_err(format!("write_con_string: {e}")))?;
-            let sources: Vec<Bound<'_, PyAny>> =
-                chunk.iter().map(|item| item.bind(py).clone()).collect();
-            total = flush(&text, &sources, started)?;
+            total = flush_ingested_chunk(
+                py,
+                &self.inner,
+                traj_id,
+                source,
+                &text,
+                chunk.len(),
+                started,
+                |offset| Ok(chunk[offset].bind(py).clone()),
+            )?;
         }
         Ok(total)
     }
 
     /// Write caller units onto every frame of `traj_id` (canonical names in CON text).
     ///
-    /// A v3.1 frame with a clock or velocities and no `units.time` is an
-    /// error. The missing time unit is not treated as `fs`. v1, v2, and
-    /// v3.0 clocks with no `units.time` still convert as `fs`.
+    /// Below major 4 a time-label change does not rescale the clock or the
+    /// velocities. Major 4 scales both by `units.time`. A major-4 frame
+    /// with a clock or velocities and no `units.time` is an error.
     fn set_units(&self, traj_id: u64, units: Bound<'_, PyDict>) -> PyResult<u32> {
         let u = units_from_pydict(Some(units))?
             .ok_or_else(|| PyRuntimeError::new_err("units required"))?;
@@ -898,10 +894,16 @@ impl PyConCorpus {
                     .map_err(|e| e.to_string())
             })
             .map_err(PyRuntimeError::new_err)?;
-        let rows = frame
-            .atom_data
-            .iter()
-            .map(|atom| (atom.symbol.to_string(), atom.x(), atom.y(), atom.z()))
+        let rows = (0..frame.atom_data.len())
+            .map(|i| {
+                let atom = &frame.atom_data[i];
+                (
+                    atom.symbol.to_string(),
+                    frame.x_at(i),
+                    frame.y_at(i),
+                    frame.z_at(i),
+                )
+            })
             .collect();
         Ok(StoredFrame {
             rows: Arc::new(rows),
@@ -1102,119 +1104,86 @@ fn parse_con_frames(text: &str) -> PyResult<Vec<ConFrame>> {
     parsed.map_err(|e| PyRuntimeError::new_err(e.to_string()))
 }
 
-/// Frames whose metadata still names the caller's clock.
-///
-/// A list or tuple is already those frames. `read_con` and
-/// `read_con_string` return a `ConFrameList`. Indexing that object builds
-/// a Python frame per index and the list keeps it, so a chunk whose stamp
-/// already matches the caller is not indexed.
-fn caller_clock_sources<'py>(
-    readcon: &Bound<'py, PyAny>,
-    seq: &Bound<'py, PyAny>,
-    start: usize,
-    stop: usize,
+#[allow(clippy::too_many_arguments)]
+fn flush_ingested_chunk<'py, F>(
+    py: Python<'py>,
+    corpus: &ConCorpus,
+    traj_id: u64,
+    source: &str,
     text: &str,
-) -> PyResult<Vec<Bound<'py, PyAny>>> {
-    let concrete = seq.is_instance_of::<PyList>() || seq.is_instance_of::<PyTuple>();
-    let read_result = seq.is_instance(&readcon.getattr("ConFrameList")?)?;
-    if !concrete && !read_result {
-        return Ok(Vec::new());
-    }
-    if read_result {
-        let parsed = parse_con_frames(text)?;
-        if !parsed
-            .iter()
-            .any(crate::units_canon::written_frame_needs_caller_clock)
-        {
-            return Ok(Vec::new());
-        }
-    }
-    let mut sources = Vec::with_capacity(stop - start);
-    for index in start..stop {
-        sources.push(seq.get_item(index)?);
-    }
-    Ok(sources)
-}
-
-/// The installed wheel still labels pre-3.1 velocities with the natural time
-/// unit. Apply [`crate::units_canon::align_written_v31_time`] to the caller's
-/// metadata and scale the parsed velocities into that clock.
-fn align_ingested_frames(
-    py: Python<'_>,
-    sources: &[Bound<'_, PyAny>],
-    parsed: &mut [ConFrame],
-) -> PyResult<()> {
-    if sources.is_empty() {
-        return Ok(());
-    }
-    if sources.len() != parsed.len() {
+    expected_len: usize,
+    started: bool,
+    mut get_caller: F,
+) -> PyResult<u32>
+where
+    F: FnMut(usize) -> PyResult<Bound<'py, PyAny>>,
+{
+    let mut parsed = parse_con_frames(text)?;
+    if parsed.len() != expected_len {
         return Err(PyRuntimeError::new_err(
             "write_con_string frame count does not match the input",
         ));
     }
-    for (src, fr) in sources.iter().zip(parsed.iter_mut()) {
-        align_one_ingested_frame(py, src, fr)?;
+    for (offset, fr) in parsed.iter_mut().enumerate() {
+        let src = if crate::units_canon::frame_has_clock(&fr.header) {
+            Some(get_caller(offset)?)
+        } else {
+            None
+        };
+        align_ingested_frame(py, fr, src.as_ref())?;
     }
-    Ok(())
+    let result = if started {
+        corpus.extend_trajectory_frames_with_float_format(
+            traj_id,
+            &parsed,
+            source,
+            FloatFormat::RoundTrip,
+        )
+    } else {
+        corpus.append_trajectory_frames_with_float_format(
+            traj_id,
+            &parsed,
+            source,
+            FloatFormat::RoundTrip,
+        )
+    };
+    result.map_err(|e| PyRuntimeError::new_err(e.to_string()))
 }
 
-fn align_one_ingested_frame(
+fn caller_frame_info(
     py: Python<'_>,
     src: &Bound<'_, PyAny>,
-    fr: &mut ConFrame,
-) -> PyResult<()> {
-    let Ok(spec) = src.getattr("spec_version").and_then(|v| v.extract::<u32>()) else {
-        return Ok(());
+) -> PyResult<Option<crate::units_canon::CallerFrameInfo>> {
+    let Ok(spec_version) = src.getattr("spec_version").and_then(|v| v.extract::<u32>()) else {
+        return Ok(None);
     };
-    // `has_velocities` builds every Python atom. The parsed frame already
-    // has the velocities `write_con_string` just wrote.
-    let has_velocity = crate::units_canon::frame_has_velocities(fr);
     let Ok(meta_obj) = src.getattr("metadata") else {
-        return Ok(());
+        return Ok(None);
     };
-    let mut meta = metadata_from_py(py, &meta_obj)?;
-    let before = meta.clone();
-    let scale = crate::units_canon::align_written_v31_time(&mut meta, spec, has_velocity)
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    if scale == 1.0 && meta == before {
-        return Ok(());
-    }
-    if let Some(units) = meta.get(readcon_core::types::meta::UNITS).cloned() {
-        fr.header.set_units(units);
-    }
-    if let Some(minor) = meta.get(readcon_core::types::meta::CON_SPEC_MINOR).cloned() {
-        fr.header
-            .metadata
-            .insert(readcon_core::types::meta::CON_SPEC_MINOR.to_string(), minor);
-    }
-    if scale != 1.0 {
-        scale_frame_velocities(fr, scale);
-    }
-    Ok(())
+    let meta = metadata_from_py(py, &meta_obj)?;
+    Ok(Some(crate::units_canon::CallerFrameInfo::from_metadata(
+        spec_version,
+        &meta,
+    )))
 }
 
-fn scale_frame_velocities(fr: &mut ConFrame, scale: f64) {
-    let n = fr.positions.nrows();
-    let has_vel = fr.velocities.nrows() == n;
-    if has_vel {
-        for i in 0..n {
-            let mut v = fr.velocities.as_f64_row(i);
-            v[0] *= scale;
-            v[1] *= scale;
-            v[2] *= scale;
-            fr.velocities.set_f64_row(i, v);
-        }
-        fr.sync_atom_data_from_arrays();
-        return;
-    }
-    for atom in &mut fr.atom_data {
-        if let Some(mut v) = atom.velocity() {
-            v[0] *= scale;
-            v[1] *= scale;
-            v[2] *= scale;
-            atom.set_velocity(Some(v));
-        }
-    }
+fn align_ingested_frame(
+    py: Python<'_>,
+    fr: &mut ConFrame,
+    src: Option<&Bound<'_, PyAny>>,
+) -> PyResult<()> {
+    let caller = match src {
+        Some(obj) => caller_frame_info(py, obj)?,
+        None => None,
+    };
+    let decision = crate::units_canon::decide_ingested_frame_clock(
+        fr,
+        caller.as_ref(),
+        crate::units_canon::FrameIngestOrigin::BindingRewrite,
+    )
+    .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    crate::units_canon::apply_ingested_clock_decision(fr, &decision);
+    Ok(())
 }
 
 fn units_from_pydict(units: Option<Bound<'_, PyDict>>) -> PyResult<Option<serde_json::Value>> {

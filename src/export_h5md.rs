@@ -42,23 +42,16 @@ pub const H5MD_LENGTH_CORE: &str = "angstrom";
 pub const H5MD_LENGTH_ATTR: &str = "Angstrom";
 pub const H5MD_TIME_CORE: &str = "ps";
 pub const H5MD_TIME_ATTR: &str = "ps";
-/// Historical clock unit for v1, v2, and v3.0 when `units.time` is absent.
-///
-/// Spec v3.1 does not default a missing clock unit. CON-header.3 defaults
-/// only angstrom and amu. CON-units.4 forbids a silent `time: fs`. A v3.1
-/// clock without `units.time` is an error.
-pub const CON_TIME_DEFAULT: &str = "fs";
 
 /// Options for [`ConCorpus::collect_h5md_with`].
 ///
-/// `velocity_time_unit` overrides D10. Use it for a file that breaks the
-/// rule: natural-unit numbers under a v3.1 `fs` label, or true fs numbers
-/// on a v1, v2, or v3.0 frame. The same string is the clock unit when a
-/// v3.1 frame has `time` or `timestep` and no `units.time`. A present
-/// `units.time` still scales the clock.
+/// `velocity_time_unit` is passed to
+/// [`readcon_core::units::velocity_file_time_unit`]. Below major 4 the
+/// core ignores it. At major 4 a value that differs from `units.time`
+/// is an error.
 #[derive(Clone, Debug, Default)]
 pub struct H5mdCollectOpts {
-    /// Override for the D10 velocity rule and for a v3.1 clock that has no `units.time`.
+    /// Passed through to the core time-unit rule. It does not replace that unit.
     pub velocity_time_unit: Option<String>,
 }
 pub const H5MD_FORCE_ATTR: &str = "kJ mol-1 Angstrom-1";
@@ -109,13 +102,6 @@ fn time_scale_to_ps(from: &str) -> Result<f64> {
     }
 }
 
-fn declared_time_unit(h: &readcon_core::types::FrameHeader) -> Option<String> {
-    h.unit_for("time")
-        .map(str::trim)
-        .filter(|u| !u.is_empty())
-        .map(str::to_string)
-}
-
 fn positive_timestep(h: &readcon_core::types::FrameHeader) -> Option<f64> {
     h.timestep().filter(|x| x.is_finite() && *x > 0.0)
 }
@@ -129,20 +115,7 @@ fn frame_time_ps(
     if !clock {
         return Ok(f64::from(frame_idx));
     }
-    let from = if let Some(unit) = declared_time_unit(h) {
-        unit
-    } else if crate::units_canon::velocity_time_is_declared(h) {
-        match override_unit.map(str::trim).filter(|u| !u.is_empty()) {
-            Some(unit) => unit.to_string(),
-            None => {
-                return Err(crate::error::Error::Message(
-                    "v3.1 frame has a clock but no units.time (D10)".into(),
-                ));
-            }
-        }
-    } else {
-        CON_TIME_DEFAULT.to_string()
-    };
+    let from = crate::units_canon::file_time_unit(h, override_unit)?;
     let scale = time_scale_to_ps(&from)?;
     if let Some(t) = h.time() {
         return Ok(t * scale);
@@ -205,31 +178,18 @@ fn velocity_time_unit_for(
     has_velocities: bool,
     override_unit: Option<&str>,
 ) -> Result<String> {
-    if let Some(unit) = override_unit {
-        let _ = time_scale_to_ps(unit)?;
-        return Ok(unit.to_string());
+    if !has_velocities {
+        return Ok(crate::units_canon::NATURAL_TIME_UNIT.to_string());
     }
-    if crate::units_canon::velocity_time_is_declared(header) {
-        match header.unit_for("time") {
-            Some(unit) if !unit.trim().is_empty() => Ok(unit.to_string()),
-            _ if has_velocities => Err(crate::error::Error::Message(
-                "v3.1 frame has velocities but no units.time (D10)".into(),
-            )),
-            // No velocity section. This string is not the clock unit.
-            _ => Ok(CON_TIME_DEFAULT.to_string()),
-        }
-    } else {
-        Ok(crate::units_canon::NATURAL_TIME_UNIT.to_string())
-    }
+    crate::units_canon::file_time_unit(header, override_unit)
 }
 
 impl ConCorpus {
     /// Collect one trajectory as H5MD-shaped arrays (fixed `N`).
     /// Times are dest `ps`: CON `header.time()`, or `i * timestep`, else
-    /// the frame index. A v3.1 clock with no `units.time` is an error
-    /// unless [`H5mdCollectOpts::velocity_time_unit`] is set. v1, v2, and
-    /// v3.0 clocks with no `units.time` use `fs`. Velocities use D10
-    /// (see [`H5mdCollectOpts`]).
+    /// the frame index. Below major 4 the clock and the velocities are
+    /// the natural unit, including when `units.time` is missing. Major 4
+    /// uses `units.time` (see [`H5mdCollectOpts`]).
     pub fn collect_h5md(&self, traj_id: u64) -> Result<H5mdArrays> {
         self.collect_h5md_with(traj_id, &H5mdCollectOpts::default())
     }
@@ -295,8 +255,7 @@ impl ConCorpus {
             let (pos_src, vel_src, frc_src) = if let Some(c) = self.get_cooked_soa(*k)? {
                 (c.positions, c.velocities, c.forces)
             } else {
-                let pos: Vec<[f64; 3]> =
-                    fr.atom_data.iter().map(|a| [a.x(), a.y(), a.z()]).collect();
+                let pos: Vec<[f64; 3]> = (0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect();
                 let vel = if fr.atom_data.iter().any(|a| a.velocity().is_some()) {
                     Some(
                         fr.atom_data
@@ -670,9 +629,10 @@ mod tests {
         );
         db.append_trajectory_frames(1, &frames, "t").unwrap();
         let a = db.collect_h5md(1).unwrap();
+        let expect = natural_ps(12.5);
         assert!(
-            (a.times[0] - 0.0125).abs() < 1e-12,
-            "12.5 fs -> ps, got {}",
+            (a.times[0] - expect).abs() < 1e-9,
+            "12.5 natural -> ps, got {}",
             a.times[0]
         );
         assert_eq!(a.time_unit, "ps");
@@ -721,9 +681,10 @@ mod tests {
         );
         db.append_trajectory_frames(1, &frames, "t").unwrap();
         let a = db.collect_h5md(1).unwrap();
+        let expect = natural_ps(2.0);
         assert!(
-            (a.times[0] - 2000.0).abs() < 1e-9,
-            "2 ns -> ps, got {}",
+            (a.times[0] - expect).abs() < 1e-9,
+            "2 natural, ns label ignored, got {}",
             a.times[0]
         );
         assert_eq!(a.time_unit, "ps");
@@ -772,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn collect_h5md_undeclared_time_is_con_fs() {
+    fn collect_h5md_undeclared_time_is_natural() {
         let dir = tempfile::tempdir().unwrap();
         let db = ConCorpus::open(dir.path()).unwrap();
         let text = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
@@ -784,9 +745,10 @@ mod tests {
         frames[0].header.metadata.remove("units");
         db.append_trajectory_frames(1, &frames, "t").unwrap();
         let a = db.collect_h5md(1).unwrap();
+        let expect = natural_ps(12.5);
         assert!(
-            (a.times[0] - 0.0125).abs() < 1e-12,
-            "v2 12.5 with no units.time is fs -> 0.0125 ps, got {}",
+            (a.times[0] - expect).abs() < 1e-9,
+            "v2 12.5 with no units.time is natural, got {}",
             a.times[0]
         );
     }
@@ -810,9 +772,10 @@ mod tests {
         let a = db.collect_h5md(1).unwrap();
         assert!(a.times.len() >= 2);
         assert!((a.times[0] - 0.0).abs() < 1e-12, "got {}", a.times[0]);
+        let expect = natural_ps(10.0);
         assert!(
-            (a.times[1] - 0.01).abs() < 1e-12,
-            "i=1 * 10 fs -> 0.01 ps, got {}",
+            (a.times[1] - expect).abs() < 1e-9,
+            "i=1 * 10 natural -> ps, got {}",
             a.times[1]
         );
         assert!((a.positions[0] - 0.6394).abs() < 1e-4);
@@ -1126,6 +1089,12 @@ mod tests {
         1.0 / t_ps
     }
 
+    fn natural_ps(t: f64) -> f64 {
+        let unit =
+            readcon_core::units::velocity_file_time_unit(3, &serde_json::Map::new(), None).unwrap();
+        t * time_scale_to_ps(&unit).unwrap()
+    }
+
     fn with_line2(src: &str, line2: &str) -> String {
         let mut lines: Vec<String> = src.lines().map(str::to_string).collect();
         lines[1] = line2.to_string();
@@ -1155,7 +1124,7 @@ mod tests {
     }
 
     #[test]
-    fn collect_h5md_v31_uses_units_time_fs() {
+    fn collect_h5md_v31_fs_label_uses_natural() {
         let dir = tempfile::tempdir().unwrap();
         let db = ConCorpus::open(dir.path()).unwrap();
         let src = std::fs::read_to_string(fixture("tiny_cuh2.convel")).unwrap();
@@ -1166,15 +1135,16 @@ mod tests {
         db.append_trajectory_str(1, &text, "v31").unwrap();
         let a = db.collect_h5md(1).unwrap();
         let v = a.velocities.expect("vel");
+        let scale = natural_velocity_scale();
         assert!(
-            (v[0] - 1.234).abs() < 1e-9,
-            "v3.1 units.time fs -> A/ps, got {}",
+            (v[0] - 0.001234 * scale).abs() < 1e-9,
+            "v3.1 fs label is not the velocity unit, got {}",
             v[0]
         );
     }
 
     #[test]
-    fn collect_h5md_v31_velocities_without_time_fail() {
+    fn collect_h5md_v31_velocities_without_time_use_natural() {
         let dir = tempfile::tempdir().unwrap();
         let db = ConCorpus::open(dir.path()).unwrap();
         let src = std::fs::read_to_string(fixture("tiny_cuh2.convel")).unwrap();
@@ -1182,15 +1152,19 @@ mod tests {
             &src,
             r#"{"con_spec_version":3,"con_spec_minor":1,"sections":["velocities"],"units":{"length":"angstrom","energy":"eV","mass":"amu"}}"#,
         );
-        // readcon-core 0.17 rejects this header at parse time, before export.
-        let err = db
-            .append_trajectory_str(1, &text, "v31-notime")
-            .unwrap_err();
-        assert!(err.to_string().contains("requires units.time"), "{err}");
+        db.append_trajectory_str(1, &text, "v31-notime").unwrap();
+        let a = db.collect_h5md(1).unwrap();
+        let v = a.velocities.expect("vel");
+        let scale = natural_velocity_scale();
+        assert!(
+            (v[0] - 0.001234 * scale).abs() < 1e-9,
+            "major 3 without units.time still exports, got {}",
+            v[0]
+        );
     }
 
     #[test]
-    fn collect_h5md_v30_clock_without_time_is_fs() {
+    fn collect_h5md_v30_clock_without_time_is_natural() {
         let dir = tempfile::tempdir().unwrap();
         let db = ConCorpus::open(dir.path()).unwrap();
         let src = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
@@ -1200,15 +1174,16 @@ mod tests {
         );
         db.append_trajectory_str(1, &text, "v30-clock").unwrap();
         let a = db.collect_h5md(1).unwrap();
+        let expect = natural_ps(12.5);
         assert!(
-            (a.times[0] - 0.0125).abs() < 1e-12,
-            "v3.0 clock with no units.time is fs, got {}",
+            (a.times[0] - expect).abs() < 1e-9,
+            "v3.0 clock with no units.time is natural, got {}",
             a.times[0]
         );
     }
 
     #[test]
-    fn collect_h5md_v31_clock_without_time_fails() {
+    fn collect_h5md_v31_clock_without_time_uses_natural() {
         let dir = tempfile::tempdir().unwrap();
         let db = ConCorpus::open(dir.path()).unwrap();
         let src = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
@@ -1217,14 +1192,17 @@ mod tests {
             r#"{"con_spec_version":3,"con_spec_minor":1,"time":12.5,"units":{"length":"angstrom","energy":"eV"}}"#,
         );
         db.append_trajectory_str(1, &text, "v31-clock").unwrap();
-        let err = db.collect_h5md(1).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("no units.time"), "{err}");
-        assert!(msg.contains("clock"), "{err}");
+        let a = db.collect_h5md(1).unwrap();
+        let expect = natural_ps(12.5);
+        assert!(
+            (a.times[0] - expect).abs() < 1e-9,
+            "major 3 clock without units.time, got {}",
+            a.times[0]
+        );
     }
 
     #[test]
-    fn collect_h5md_v31_timestep_without_time_fails() {
+    fn collect_h5md_v31_timestep_without_time_uses_natural() {
         let dir = tempfile::tempdir().unwrap();
         let db = ConCorpus::open(dir.path()).unwrap();
         let src = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
@@ -1233,14 +1211,16 @@ mod tests {
             r#"{"con_spec_version":3,"con_spec_minor":1,"timestep":10.0,"units":{"length":"angstrom","energy":"eV"}}"#,
         );
         db.append_trajectory_str(1, &text, "v31-dt").unwrap();
-        let err = db.collect_h5md(1).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("no units.time"), "{err}");
-        assert!(msg.contains("clock"), "{err}");
+        let a = db.collect_h5md(1).unwrap();
+        assert!(
+            (a.times[0] - 0.0).abs() < 1e-12,
+            "frame 0 of a timestep clock, got {}",
+            a.times[0]
+        );
     }
 
     #[test]
-    fn set_units_refuses_v31_clock_without_time() {
+    fn set_units_v31_clock_without_time_stays_natural() {
         let dir = tempfile::tempdir().unwrap();
         let db = ConCorpus::open(dir.path()).unwrap();
         let src = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
@@ -1254,28 +1234,22 @@ mod tests {
             frame_idx: 0,
         };
         let before = db.get_frame(key).unwrap();
-        let err = db
-            .set_trajectory_units(1, serde_json::json!({"length": "nm"}))
-            .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("no units.time"), "{err}");
-        assert!(msg.contains("clock"), "{err}");
-        let err_t = db
-            .set_trajectory_units(1, serde_json::json!({"time": "ps"}))
-            .unwrap_err();
-        assert!(err_t.to_string().contains("no units.time"), "{err_t}");
+        db.set_trajectory_units(1, serde_json::json!({"length": "nm"}))
+            .unwrap();
+        db.set_trajectory_units(1, serde_json::json!({"time": "ps"}))
+            .unwrap();
         let after = db.get_frame(key).unwrap();
-        assert!((after.header.time().unwrap() - 12.5).abs() < 1e-15);
-        assert!((after.header.boxl[0] - before.header.boxl[0]).abs() < 1e-15);
-        assert!(after.header.unit_for("time").is_none());
-        assert_eq!(after.header.unit_for("length"), Some("angstrom"));
-        let stored = db.get_frame_text(key).unwrap();
-        assert!(stored.contains("12.5"), "{stored}");
-        assert!(!stored.contains("\"time\":\"ps\""), "{stored}");
+        let lf = uc("angstrom", "nm").unwrap();
+        assert!((after.header.time().unwrap() - 12.5).abs() < 1e-12);
+        assert!((after.header.boxl[0] - before.header.boxl[0] * lf).abs() < 1e-9);
+        assert_eq!(after.header.unit_for("time"), Some("ps"));
+        assert_eq!(after.header.unit_for("length"), Some("nm"));
+        let exported = db.collect_h5md(1).unwrap();
+        assert!((exported.times[0] - natural_ps(12.5)).abs() < 1e-9);
     }
 
     #[test]
-    fn set_units_v30_clock_without_time_converts_as_fs() {
+    fn set_units_v30_clock_without_time_stays_natural() {
         let dir = tempfile::tempdir().unwrap();
         let db = ConCorpus::open(dir.path()).unwrap();
         let src = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
@@ -1292,13 +1266,14 @@ mod tests {
                 frame_idx: 0,
             })
             .unwrap();
-        let tf = time_scale_to_ps("fs").unwrap();
-        assert!((fr.header.time().unwrap() - 12.5 * tf).abs() < 1e-12);
+        assert!((fr.header.time().unwrap() - 12.5).abs() < 1e-12);
         assert_eq!(fr.header.unit_for("time"), Some("ps"));
+        let exported = db.collect_h5md(1).unwrap();
+        assert!((exported.times[0] - natural_ps(12.5)).abs() < 1e-9);
     }
 
     #[test]
-    fn collect_h5md_v31_clock_override_is_fs() {
+    fn collect_h5md_v31_clock_ignores_override() {
         let dir = tempfile::tempdir().unwrap();
         let db = ConCorpus::open(dir.path()).unwrap();
         let src = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
@@ -1311,9 +1286,10 @@ mod tests {
             velocity_time_unit: Some("fs".into()),
         };
         let a = db.collect_h5md_with(1, &opts).unwrap();
+        let expect = natural_ps(12.5);
         assert!(
-            (a.times[0] - 0.0125).abs() < 1e-12,
-            "override fs on a v3.1 clock, got {}",
+            (a.times[0] - expect).abs() < 1e-9,
+            "major 3 ignores a clock override, got {}",
             a.times[0]
         );
     }
@@ -1332,9 +1308,10 @@ mod tests {
             velocity_time_unit: Some("fs".into()),
         };
         let a = db.collect_h5md_with(1, &opts).unwrap();
+        let expect = natural_ps(2.0);
         assert!(
-            (a.times[0] - 2000.0).abs() < 1e-9,
-            "present units.time ns still scales the clock, got {}",
+            (a.times[0] - expect).abs() < 1e-9,
+            "major 3 ignores units.time ns, got {}",
             a.times[0]
         );
     }
@@ -1364,9 +1341,10 @@ mod tests {
         };
         let a = db.collect_h5md_with(1, &opts).unwrap();
         let v = a.velocities.expect("vel");
+        let scale = natural_velocity_scale();
         assert!(
-            (v[0] - 1.234).abs() < 1e-9,
-            "override fs on a v2 file, got {}",
+            (v[0] - 0.001234 * scale).abs() < 1e-9,
+            "major below 4 ignores an fs override, got {}",
             v[0]
         );
     }
@@ -1429,5 +1407,126 @@ mod tests {
             "H5MD KE {ke} vs eOn {printed}, 6-decimal bound {bound}"
         );
         assert_eq!(a.velocity_unit, "Angstrom ps-1");
+    }
+
+    #[test]
+    fn collect_h5md_v31_ps_label_uses_natural() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let src = std::fs::read_to_string(fixture("tiny_cuh2.convel")).unwrap();
+        let text = with_line2(
+            &src,
+            r#"{"con_spec_version":3,"con_spec_minor":1,"time":12.5,"timestep":1.25,"sections":["velocities"],"units":{"length":"angstrom","energy":"eV","mass":"amu","time":"ps"}}"#,
+        );
+        db.append_trajectory_str(1, &text, "v31-ps").unwrap();
+        let a = db.collect_h5md(1).unwrap();
+        let v = a.velocities.expect("vel");
+        assert!(
+            (a.times[0] - natural_ps(12.5)).abs() < 1e-9,
+            "ps label is not the clock, got {}",
+            a.times[0]
+        );
+        assert!(
+            (v[0] - 0.001234 * natural_velocity_scale()).abs() < 1e-9,
+            "ps label is not the velocity unit, got {}",
+            v[0]
+        );
+    }
+
+    #[test]
+    fn collect_h5md_major4_ps_scales_by_ps() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let src = std::fs::read_to_string(fixture("tiny_cuh2.convel")).unwrap();
+        let text = with_line2(
+            &src,
+            r#"{"con_spec_version":4,"time":12.5,"timestep":1.25,"sections":["velocities"],"units":{"length":"angstrom","energy":"eV","mass":"amu","time":"ps"}}"#,
+        );
+        db.append_trajectory_str(1, &text, "v4-ps").unwrap();
+        let a = db.collect_h5md(1).unwrap();
+        let v = a.velocities.expect("vel");
+        assert!(
+            (a.times[0] - 12.5).abs() < 1e-12,
+            "major 4 ps clock, got {}",
+            a.times[0]
+        );
+        assert!(
+            (v[0] - 0.001234).abs() < 1e-9,
+            "major 4 ps velocity scale is 1, got {}",
+            v[0]
+        );
+    }
+
+    #[test]
+    fn collect_h5md_major4_without_units_time_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let src = std::fs::read_to_string(fixture("tiny_cuh2.convel")).unwrap();
+        let mut frame = readcon_core::iterators::ConFrameIterator::new(&src)
+            .next()
+            .unwrap()
+            .unwrap();
+        frame.header.spec_version = 4;
+        frame.header.set_units(serde_json::json!({
+            "length": "angstrom",
+            "energy": "eV",
+            "mass": "amu"
+        }));
+        let stored = db.append_trajectory_frames(1, &[frame], "v4-notime");
+        let err = match stored {
+            Err(err) => err.to_string(),
+            Ok(_) => db.collect_h5md(1).unwrap_err().to_string(),
+        };
+        assert!(err.contains("units.time"), "{err}");
+    }
+
+    #[test]
+    fn ingested_v31_ps_clock_exports_caller_picoseconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let src = std::fs::read_to_string(fixture("tiny_cuh2.convel")).unwrap();
+        let text = with_line2(
+            &src,
+            r#"{"con_spec_version":3,"con_spec_minor":1,"time":12.5,"timestep":1.25,"sections":["velocities"],"units":{"length":"angstrom","energy":"eV","mass":"amu","time":"ps"}}"#,
+        );
+        let frame = readcon_core::iterators::ConFrameIterator::new(&text)
+            .next()
+            .unwrap()
+            .unwrap();
+        let vx = frame.velocities.as_f64_row(0)[0];
+        let caller = crate::units_canon::CallerFrameInfo::from_header(&frame.header);
+        let mut frame = readcon_core::writer::binding_rewrite_frame(&frame).unwrap();
+        let decision = crate::units_canon::decide_ingested_frame_clock(
+            &frame,
+            Some(&caller),
+            crate::units_canon::FrameIngestOrigin::BindingRewrite,
+        )
+        .unwrap();
+        crate::units_canon::apply_ingested_clock_decision(&mut frame, &decision);
+        assert_eq!(
+            frame.header.unit_for("time"),
+            Some(crate::units_canon::NATURAL_TIME_UNIT)
+        );
+        db.append_trajectory_frames(1, &[frame], "ingested")
+            .unwrap();
+        let stored = db
+            .get_frame(crate::keys::FrameKey {
+                traj_id: 1,
+                frame_idx: 0,
+            })
+            .unwrap();
+        let file_unit = crate::units_canon::file_time_unit(&stored.header, None).unwrap();
+        let back = time_scale_to_ps(&file_unit).unwrap();
+        assert!((stored.header.time().unwrap() * back - 12.5).abs() < 1e-8);
+        assert!((stored.header.timestep().unwrap() * back - 1.25).abs() < 1e-8);
+        assert!((stored.velocities.as_f64_row(0)[0] - vx).abs() < 1e-12);
+        let a = db.collect_h5md(1).unwrap();
+        assert!(
+            (a.times[0] - 12.5).abs() < 1e-8,
+            "ingested ps clock, got {}",
+            a.times[0]
+        );
+        let v = a.velocities.expect("vel");
+        assert!((v[0] - vx * natural_velocity_scale()).abs() < 1e-8);
     }
 }

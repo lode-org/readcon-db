@@ -11,8 +11,9 @@ The files are writer output and are not edited by hand.
 | `tiny_cuh2_v4.con`    | the `tiny_cuh2` frame, no velocities   |
 | `tiny_cuh2_v4.convel` | the same frame with a velocity section |
 
-readcon-core 0.23.2 and older reject a major above 3 with
-`UnsupportedVersion`. `tests/con_v4_fixtures.rs` records that.
+readcon-core 0.25.0 reads major 4. `tests/con_v4_fixtures.rs` ingests
+these files and reads the stored frames back, and it still ingests a
+major 3 file.
 
 These files live outside `resources/test` itself because tests
 ingest every `.con` and `.convel` there.

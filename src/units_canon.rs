@@ -9,13 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::error::{Error, Result};
 
-#[cfg(any(test, feature = "python"))]
 use readcon_core::types::meta;
-
-/// v3.1 clock and velocity numbers have no historical `fs` default.
-const V31_CLOCK_NEEDS_TIME: &str = "v3.1 frame has a clock but no units.time (D10)";
-/// Same rule when the frame has velocities and no clock.
-const V31_VELOCITY_NEEDS_TIME: &str = "v3.1 frame has velocities but no units.time (D10)";
 
 /// Natural time unit eOn and ASE write: sqrt(amu * Angstrom^2 / eV).
 ///
@@ -29,6 +23,7 @@ const V31_VELOCITY_NEEDS_TIME: &str = "v3.1 frame has velocities but no units.ti
 pub const NATURAL_TIME_UNIT: &str = "(amu*angstrom^2/eV)^0.5";
 
 /// Minor from line 2. Absent means v3.0 when `spec_version` is 3 (D10, D15).
+#[cfg(test)]
 pub fn con_spec_minor(header: &readcon_core::types::FrameHeader) -> Option<u64> {
     header
         .metadata
@@ -36,17 +31,275 @@ pub fn con_spec_minor(header: &readcon_core::types::FrameHeader) -> Option<u64> 
         .and_then(|v| v.as_u64())
 }
 
-/// From v3.1 on, `units.time` is the velocity time unit.
-/// v1, v2, and v3.0 (no `con_spec_minor`) keep the natural unit whatever the label says.
-pub fn velocity_time_is_declared(header: &readcon_core::types::FrameHeader) -> bool {
-    velocity_time_is_declared_spec(header.spec_version, con_spec_minor(header))
+/// Time unit of the velocities and of the clock.
+///
+/// [`readcon_core::units::velocity_file_time_unit`] is the rule. A major
+/// below 4 is the natural unit, label or not. Major 4 uses `units.time`.
+pub fn file_time_unit(
+    header: &readcon_core::types::FrameHeader,
+    override_unit: Option<&str>,
+) -> Result<String> {
+    let map = metadata_map(header);
+    readcon_core::units::velocity_file_time_unit(header.spec_version, &map, override_unit)
+        .map_err(|e| Error::Message(e.to_string()))
 }
 
-fn velocity_time_is_declared_spec(spec_version: u32, minor: Option<u64>) -> bool {
-    if spec_version > 3 {
-        return true;
+fn metadata_map(
+    header: &readcon_core::types::FrameHeader,
+) -> serde_json::Map<String, serde_json::Value> {
+    header.metadata.to_map().into_iter().collect()
+}
+
+/// Origin of a frame being ingested into a corpus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameIngestOrigin {
+    /// Raw CON text (`append_trajectory_str`, `extend_trajectory_str`,
+    /// `append_trajectory_path` without unit override). Stored bytes stay the
+    /// verbatim source span; spec, clock numbers, and `units.time` stay as
+    /// written in the file.
+    RawText,
+    /// Caller `readcon.ConFrame` serialized through `write_con_string`
+    /// (`append_trajectory_frames` on a list, tuple, iterator, or `read_con`
+    /// `ConFrameList`).
+    #[cfg(any(test, feature = "python"))]
+    BindingRewrite,
+}
+
+/// Caller header fields relevant to clock and spec resolution for one frame.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg(any(test, feature = "python"))]
+pub(crate) struct CallerFrameInfo {
+    pub spec_version: u32,
+    pub con_spec_minor: Option<serde_json::Value>,
+    pub con_spec_patch: Option<serde_json::Value>,
+    pub has_clock: bool,
+    pub time_unit: Option<String>,
+}
+
+#[cfg(any(test, feature = "python"))]
+impl CallerFrameInfo {
+    pub(crate) fn from_metadata(
+        spec_version: u32,
+        meta: &BTreeMap<String, serde_json::Value>,
+    ) -> Self {
+        let time_unit = meta
+            .get(meta::UNITS)
+            .and_then(|units| units.get("time"))
+            .and_then(|unit| unit.as_str())
+            .map(str::trim)
+            .filter(|unit| !unit.is_empty())
+            .map(str::to_string);
+        Self {
+            spec_version,
+            con_spec_minor: meta.get(meta::CON_SPEC_MINOR).cloned(),
+            con_spec_patch: meta.get(meta::CON_SPEC_PATCH).cloned(),
+            has_clock: metadata_has_clock(meta),
+            time_unit,
+        }
     }
-    spec_version == 3 && minor.unwrap_or(0) >= 1
+
+    #[cfg(test)]
+    pub(crate) fn from_header(header: &readcon_core::types::FrameHeader) -> Self {
+        Self {
+            spec_version: header.spec_version,
+            con_spec_minor: header.metadata.get(meta::CON_SPEC_MINOR).cloned(),
+            con_spec_patch: header.metadata.get(meta::CON_SPEC_PATCH).cloned(),
+            has_clock: frame_has_clock(header),
+            time_unit: declared_time_unit(header).map(str::to_string),
+        }
+    }
+}
+
+/// Placeholder for non-python/non-test builds where only `RawText` is passed.
+#[cfg(not(any(test, feature = "python")))]
+pub(crate) struct CallerFrameInfo;
+
+/// Pure per-frame decision for stored spec, clock numbers, and `units.time`.
+///
+/// Clock scaling and the `units.time` label update are always decided together
+/// so a scaled clock never retains a stale pre-scale label.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct IngestedClockDecision {
+    pub spec_version: u32,
+    pub con_spec_minor: Option<serde_json::Value>,
+    pub con_spec_patch: Option<serde_json::Value>,
+    pub time: Option<f64>,
+    pub timestep: Option<f64>,
+    pub time_unit_label: Option<String>,
+}
+
+/// Decide the stored spec, clock numbers, and `units.time` label for one
+/// ingested frame.
+///
+/// Every ingest path calls this per frame:
+/// - [`FrameIngestOrigin::RawText`] keeps the raw frame unchanged so stored
+///   spans keep their exact bytes and content hash.
+/// - Binding rewrites (`append_trajectory_frames` on lists, iterators, and
+///   `read_con` `ConFrameList`) keep a pre-3.1 clock on the caller's spec
+///   without scaling, move a v3.1 (`spec == 3, minor >= 1`) clock into the
+///   natural unit assigned by [`file_time_unit`] while updating `units.time`
+///   together with the numbers, and keep major 4 on `units.time`.
+pub(crate) fn decide_ingested_frame_clock(
+    written: &readcon_core::types::ConFrame,
+    caller: Option<&CallerFrameInfo>,
+    origin: FrameIngestOrigin,
+) -> Result<IngestedClockDecision> {
+    let decision = IngestedClockDecision {
+        spec_version: written.header.spec_version,
+        con_spec_minor: written.header.metadata.get(meta::CON_SPEC_MINOR).cloned(),
+        con_spec_patch: written.header.metadata.get(meta::CON_SPEC_PATCH).cloned(),
+        time: written.header.time(),
+        timestep: written.header.timestep(),
+        time_unit_label: None,
+    };
+
+    match origin {
+        FrameIngestOrigin::RawText => {
+            let _ = caller;
+            Ok(decision)
+        }
+        #[cfg(any(test, feature = "python"))]
+        FrameIngestOrigin::BindingRewrite => {
+            let mut decision = decision;
+            let has_clock = frame_has_clock(&written.header);
+            let has_vel = frame_has_velocities(written);
+
+            if let Some(caller) = caller {
+                if caller.spec_version < 4 && (caller.has_clock || has_clock) {
+                    decision.spec_version = caller.spec_version;
+                    decision.con_spec_minor = caller.con_spec_minor.clone();
+                    decision.con_spec_patch = caller.con_spec_patch.clone();
+                }
+            }
+
+            if has_clock || has_vel {
+                let mut projected = written.header.clone();
+                projected.spec_version = decision.spec_version;
+                match &decision.con_spec_minor {
+                    Some(minor) => {
+                        projected
+                            .metadata
+                            .insert(meta::CON_SPEC_MINOR.to_string(), minor.clone());
+                    }
+                    None => {
+                        projected.metadata.remove(meta::CON_SPEC_MINOR);
+                    }
+                }
+                let file_unit = file_time_unit(&projected, None)?;
+
+                let caller_minor = decision
+                    .con_spec_minor
+                    .as_ref()
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                if has_clock && decision.spec_version == 3 && caller_minor >= 1 {
+                    let caller_time_unit = match caller {
+                        Some(c) => c.time_unit.as_deref(),
+                        None => declared_time_unit(&written.header),
+                    };
+                    if let Some(caller_unit) = caller_time_unit
+                        .map(str::trim)
+                        .filter(|unit| !unit.is_empty())
+                    {
+                        let factor =
+                            readcon_core::units::unit_conversion_factor(caller_unit, &file_unit)
+                                .map_err(|e| Error::Message(e.to_string()))?;
+                        if !factor.is_finite() || factor == 0.0 {
+                            return Err(Error::Message(format!(
+                                "time unit '{caller_unit}' has a zero scale"
+                            )));
+                        }
+                        if (factor - 1.0).abs() >= 1e-15 {
+                            decision.time = decision.time.map(|t| t * factor);
+                            decision.timestep = decision.timestep.map(|dt| dt * factor);
+                            decision.time_unit_label = Some(NATURAL_TIME_UNIT.to_string());
+                        }
+                    } else if let Some(written_unit) = declared_time_unit(&written.header) {
+                        let differs =
+                            readcon_core::units::unit_conversion_factor(written_unit, &file_unit)
+                                .map(|f| !f.is_finite() || (f - 1.0).abs() >= 1e-15)
+                                .unwrap_or(true);
+                        if differs {
+                            decision.time_unit_label = Some(NATURAL_TIME_UNIT.to_string());
+                        }
+                    }
+                }
+            }
+
+            Ok(decision)
+        }
+    }
+}
+
+/// Apply an [`IngestedClockDecision`] unconditionally to `fr`.
+///
+/// Returns `true` when any header field changed.
+pub(crate) fn apply_ingested_clock_decision(
+    fr: &mut readcon_core::types::ConFrame,
+    decision: &IngestedClockDecision,
+) -> bool {
+    let mut changed = false;
+
+    if fr.header.spec_version != decision.spec_version {
+        fr.header.spec_version = decision.spec_version;
+        changed = true;
+    }
+
+    if fr.header.metadata.get(meta::CON_SPEC_MINOR) != decision.con_spec_minor.as_ref() {
+        match &decision.con_spec_minor {
+            Some(minor) => {
+                fr.header
+                    .metadata
+                    .insert(meta::CON_SPEC_MINOR.to_string(), minor.clone());
+            }
+            None => {
+                fr.header.metadata.remove(meta::CON_SPEC_MINOR);
+            }
+        }
+        changed = true;
+    }
+
+    if fr.header.metadata.get(meta::CON_SPEC_PATCH) != decision.con_spec_patch.as_ref() {
+        match &decision.con_spec_patch {
+            Some(patch) => {
+                fr.header
+                    .metadata
+                    .insert(meta::CON_SPEC_PATCH.to_string(), patch.clone());
+            }
+            None => {
+                fr.header.metadata.remove(meta::CON_SPEC_PATCH);
+            }
+        }
+        changed = true;
+    }
+
+    if fr.header.time() != decision.time {
+        if let Some(t) = decision.time {
+            fr.header.set_time(t);
+            changed = true;
+        }
+    }
+
+    if fr.header.timestep() != decision.timestep {
+        if let Some(dt) = decision.timestep {
+            fr.header.set_timestep(dt);
+            changed = true;
+        }
+    }
+
+    if let Some(label) = &decision.time_unit_label {
+        if declared_time_unit(&fr.header) != Some(label.as_str()) {
+            let mut units = match fr.header.units().cloned() {
+                Some(serde_json::Value::Object(map)) => map,
+                _ => default_con_units().as_object().cloned().unwrap_or_default(),
+            };
+            units.insert("time".to_string(), serde_json::Value::String(label.clone()));
+            fr.header.set_units(serde_json::Value::Object(units));
+            changed = true;
+        }
+    }
+
+    changed
 }
 
 fn preferred_atom(alias: &str) -> Option<&'static str> {
@@ -133,9 +386,8 @@ pub fn canonicalize_units_object(units: serde_json::Value) -> Result<serde_json:
 
 /// LODE CON defaults when a dimension is missing (spec v3).
 ///
-/// `time: fs` is the historical clock for v1, v2, and v3.0.
-/// Spec v3.1 does not use it. [`rescale_frame_units`] rejects a v3.1
-/// clock or velocities frame that has no `units.time`.
+/// `time: fs` is only a label default. Below major 4 the clock and the
+/// velocities are the natural unit, including when `units.time` is absent.
 pub fn default_con_units() -> serde_json::Value {
     serde_json::json!({
         "length": "angstrom",
@@ -188,17 +440,7 @@ fn declared_time_unit(header: &readcon_core::types::FrameHeader) -> Option<&str>
         .filter(|unit| !unit.is_empty())
 }
 
-#[cfg(any(test, feature = "python"))]
-fn declared_time_unit_in(metadata: &BTreeMap<String, serde_json::Value>) -> Option<&str> {
-    metadata
-        .get(meta::UNITS)
-        .and_then(|units| units.get("time"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|unit| !unit.is_empty())
-}
-
-fn frame_has_clock(header: &readcon_core::types::FrameHeader) -> bool {
+pub(crate) fn frame_has_clock(header: &readcon_core::types::FrameHeader) -> bool {
     if header.time().is_some() {
         return true;
     }
@@ -226,167 +468,23 @@ pub(crate) fn frame_has_velocities(fr: &readcon_core::types::ConFrame) -> bool {
     fr.velocities.nrows() > 0 || fr.atom_data.iter().any(|atom| atom.velocity().is_some())
 }
 
-/// Whether the text from `write_con_string` still needs the caller frame.
+/// Major 4 with a clock or velocities needs `units.time`.
 ///
-/// `read_con` returns a `ConFrameList`. Indexing it builds a Python frame
-/// and keeps that frame. The binding stamp already matches the caller
-/// unless a clock or velocities have no `units.time`, the minor is below
-/// 1, the time label is not canonical, or velocities share a clock that
-/// the legacy stamp replaced with the natural unit.
-#[cfg(any(test, feature = "python"))]
-pub(crate) fn written_frame_needs_caller_clock(fr: &readcon_core::types::ConFrame) -> bool {
-    let has_vel = frame_has_velocities(fr);
-    let has_clock = frame_has_clock(&fr.header);
-    if !has_vel && !has_clock {
-        return false;
-    }
-    let Some(unit) = declared_time_unit(&fr.header) else {
-        return true;
-    };
-    if con_spec_minor(&fr.header).is_some_and(|minor| minor < 1) {
-        return true;
-    }
-    if let Ok(canon) = canonicalize_unit(unit) {
-        let compact = |text: &str| {
-            text.chars()
-                .filter(|c| !c.is_whitespace())
-                .collect::<String>()
-        };
-        if compact(&canon) != compact(unit) {
-            return true;
-        }
-    }
-    has_vel && has_clock && unit == NATURAL_TIME_UNIT
-}
-
-/// v3.1 clock and velocity numbers have no historical `fs` default.
-/// Missing `units.time` is the same error `collect_h5md` reports.
+/// A major below 4 does not: [`file_time_unit`] assigns the natural unit.
 fn require_declared_v31_time(fr: &readcon_core::types::ConFrame) -> Result<()> {
-    if !velocity_time_is_declared(&fr.header) || declared_time_unit(&fr.header).is_some() {
+    if !frame_has_clock(&fr.header) && !frame_has_velocities(fr) {
         return Ok(());
     }
-    if frame_has_clock(&fr.header) {
-        return Err(Error::Message(V31_CLOCK_NEEDS_TIME.into()));
-    }
-    if frame_has_velocities(fr) {
-        return Err(Error::Message(V31_VELOCITY_NEEDS_TIME.into()));
-    }
-    Ok(())
-}
-
-/// Make `units.time` describe `time`, `timestep`, and the velocities on a
-/// frame [`readcon_core::types::ConFrameBuilder`] will write as v3.1.
-///
-/// Returns the factor that multiplies velocity components still stored in
-/// [`NATURAL_TIME_UNIT`]. Clock numbers are not changed.
-///
-/// This is [`velocity_time_is_declared`] and the velocity term of
-/// [`rescale_frame_units`] (`vf = lf / vel_tf` with length unchanged),
-/// applied before the builder stamps minor 1:
-///
-/// * A v3.1 frame that already has `units.time` is left alone (scale 1).
-/// * A v3.1 clock or velocities frame with no `units.time` is the same
-///   error as [`require_declared_v31_time`]. The missing unit is not `fs`.
-/// * Pre-v3.1 velocities are in the natural unit. The clock is the declared
-///   `units.time`, or `fs` from [`default_con_units`] when that key is
-///   absent. A clock sets `units.time` to that unit. Velocities are
-///   multiplied by `unit_conversion_factor(clock, natural)`.
-/// * Pre-v3.1 velocities and no clock keep the natural unit and a scale of 1.
-/// * A clock with no velocities still receives `units.time`.
-///
-/// An explicit `con_spec_minor` below 1 is raised to 1 when a clock or
-/// velocities are present, so the written label is authoritative. The
-/// builder already stamps 1 when the key is absent.
-#[cfg(any(test, feature = "python"))]
-pub fn align_written_v31_time(
-    meta: &mut BTreeMap<String, serde_json::Value>,
-    spec_version: u32,
-    has_velocity: bool,
-) -> Result<f64> {
-    let minor = meta
-        .get(meta::CON_SPEC_MINOR)
-        .and_then(serde_json::Value::as_u64);
-    let has_clock = metadata_has_clock(meta);
-    if velocity_time_is_declared_spec(spec_version, minor) {
-        if declared_time_unit_in(meta).is_none() && (has_clock || has_velocity) {
-            let msg = if has_clock {
-                V31_CLOCK_NEEDS_TIME
-            } else {
-                V31_VELOCITY_NEEDS_TIME
-            };
-            return Err(Error::Message(msg.into()));
-        }
-        return Ok(1.0);
-    }
-    if !has_clock && !has_velocity {
-        return Ok(1.0);
-    }
-    let (unit, scale) = if has_clock {
-        let raw = declared_time_unit_in(meta).unwrap_or("fs");
-        let unit = readcon_core::units::canonicalize_unit_expression(raw)
-            .map_err(|e| Error::Message(e.to_string()))?;
-        let scale = if has_velocity {
-            velocity_scale_from_natural(&unit)?
-        } else {
-            1.0
-        };
-        (unit, scale)
-    } else {
-        (NATURAL_TIME_UNIT.to_string(), 1.0)
-    };
-    put_time_unit(meta, &unit)?;
-    if meta.contains_key(meta::CON_SPEC_MINOR) {
-        meta.insert(
-            meta::CON_SPEC_MINOR.to_string(),
-            serde_json::Value::from(1_u64),
-        );
-    }
-    Ok(scale)
-}
-
-/// `v_clock = v_natural * unit_conversion_factor(clock, natural)`.
-///
-/// Velocity scales as 1/time, so this is `1 / unit_conversion_factor(natural, clock)`,
-/// the same factor [`rescale_frame_units`] applies when length is unchanged.
-#[cfg(any(test, feature = "python"))]
-fn velocity_scale_from_natural(target: &str) -> Result<f64> {
-    if target == NATURAL_TIME_UNIT {
-        return Ok(1.0);
-    }
-    let factor = readcon_core::units::unit_conversion_factor(target, NATURAL_TIME_UNIT)
-        .map_err(|e| Error::Message(e.to_string()))?;
-    if factor == 0.0 || !factor.is_finite() {
-        return Err(Error::Message(format!(
-            "time unit '{target}' has a zero scale"
-        )));
-    }
-    Ok(factor)
-}
-
-#[cfg(any(test, feature = "python"))]
-fn put_time_unit(meta: &mut BTreeMap<String, serde_json::Value>, unit: &str) -> Result<()> {
-    let time = serde_json::Value::String(unit.to_string());
-    match meta.get_mut(meta::UNITS) {
-        Some(serde_json::Value::Object(map)) => {
-            map.insert("time".to_string(), time);
-        }
-        Some(_) => return Err(Error::Message("units must be an object".into())),
-        None => {
-            let mut units = readcon_core::units::default_v3_units_json();
-            if let Some(map) = units.as_object_mut() {
-                map.insert("time".to_string(), time);
-            }
-            meta.insert(meta::UNITS.to_string(), units);
-        }
-    }
+    let _ = file_time_unit(&fr.header, None)?;
     Ok(())
 }
 
 /// Scale stored numbers so `new_units` is an honest label (not a relabel).
 ///
-/// A v3.1 frame with a clock (`time` or a positive `timestep`) or with
-/// velocities and no `units.time` is an error. The missing time unit is
-/// not read as `fs`. v1, v2, and v3.0 clocks still use that default.
+/// The clock and the velocities use [`file_time_unit`]. A major below 4
+/// stays in the natural unit when the time label changes. Major 4 scales
+/// both by `units.time`. A missing major-4 `units.time` is an error when
+/// the frame has a clock or velocities.
 pub fn rescale_frame_units(
     fr: &mut readcon_core::types::ConFrame,
     new_units: &serde_json::Value,
@@ -395,17 +493,18 @@ pub fn rescale_frame_units(
     let old = fr.header.units().cloned().unwrap_or_else(default_con_units);
     let lf = dim_factor(&old, new_units, "length", "angstrom")?;
     let ef = dim_factor(&old, new_units, "energy", "eV")?;
-    let tf = dim_factor(&old, new_units, "time", "fs")?;
     let mf = dim_factor(&old, new_units, "mass", "amu")?;
-    // D10: pre-v3.1 velocities stay in the natural unit. The time label
-    // still rescales the clock (`time`, `timestep`) and is not a velocity unit.
-    // v3.1 frames that lack `units.time` never reach here when a clock or
-    // velocities would otherwise pick up the `fs` default.
-    let vel_tf = if velocity_time_is_declared(&fr.header) {
-        tf
+    let tf = if frame_has_clock(&fr.header) || frame_has_velocities(fr) {
+        let old_clock = file_time_unit(&fr.header, None)?;
+        let mut projected = fr.header.clone();
+        projected.set_units(new_units.clone());
+        let new_clock = file_time_unit(&projected, None)?;
+        readcon_core::units::unit_conversion_factor(&old_clock, &new_clock)
+            .map_err(|e| Error::Message(e.to_string()))?
     } else {
         1.0
     };
+    let vel_tf = tf;
     let vf = lf / vel_tf;
     let ff = ef / lf;
     if lf != 1.0 {
@@ -553,16 +652,14 @@ mod tests {
         fr.header
             .set_units(serde_json::json!({"length": "angstrom", "energy": "eV"}));
         let box0 = fr.header.boxl[0];
-        let err = rescale_frame_units(
+        rescale_frame_units(
             &mut fr,
             &serde_json::json!({"length": "nm", "energy": "eV", "time": "ps"}),
         )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("no units.time"), "{msg}");
-        assert!(msg.contains("clock"), "{msg}");
+        .unwrap();
+        let lf = readcon_core::units::unit_conversion_factor("angstrom", "nm").unwrap();
         assert!((fr.header.time().unwrap() - 12.5).abs() < 1e-15);
-        assert!((fr.header.boxl[0] - box0).abs() < 1e-15);
+        assert!((fr.header.boxl[0] - box0 * lf).abs() < 1e-9);
         assert!(fr.header.unit_for("time").is_none());
     }
 
@@ -574,13 +671,11 @@ mod tests {
         fr.header.set_timestep(10.0);
         fr.header
             .set_units(serde_json::json!({"length": "angstrom", "energy": "eV", "time": "  "}));
-        let err = rescale_frame_units(
+        rescale_frame_units(
             &mut fr,
             &serde_json::json!({"length": "angstrom", "energy": "eV", "time": "ps"}),
         )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("clock"), "{msg}");
+        .unwrap();
         assert!((fr.header.timestep().unwrap() - 10.0).abs() < 1e-15);
     }
 
@@ -595,21 +690,45 @@ mod tests {
             "mass": "amu"
         }));
         let vx = fr.velocities.as_f64_row(0)[0];
-        let err = rescale_frame_units(
+        rescale_frame_units(
             &mut fr,
             &serde_json::json!({"length": "nm", "energy": "eV", "time": "ps"}),
         )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("velocities"), "{msg}");
-        assert!(msg.contains("no units.time"), "{msg}");
-        assert!((fr.velocities.as_f64_row(0)[0] - vx).abs() < 1e-15);
+        .unwrap();
+        let lf = readcon_core::units::unit_conversion_factor("angstrom", "nm").unwrap();
+        assert!((fr.velocities.as_f64_row(0)[0] - vx * lf).abs() < 1e-9);
     }
 
     #[test]
     fn v31_declared_time_still_converts() {
         let mut fr = load_fixture("tiny_cuh2.convel");
         mark_v31(&mut fr);
+        fr.header.set_time(12.5);
+        fr.header.set_units(serde_json::json!({
+            "length": "angstrom",
+            "energy": "eV",
+            "mass": "amu",
+            "time": "fs"
+        }));
+        let vx = fr.velocities.as_f64_row(0)[0];
+        rescale_frame_units(
+            &mut fr,
+            &serde_json::json!({
+                "length": "angstrom",
+                "energy": "eV",
+                "mass": "amu",
+                "time": "ps"
+            }),
+        )
+        .unwrap();
+        assert!((fr.header.time().unwrap() - 12.5).abs() < 1e-12);
+        assert!((fr.velocities.as_f64_row(0)[0] - vx).abs() < 1e-12);
+    }
+
+    #[test]
+    fn major4_declared_time_converts_clock_and_velocities() {
+        let mut fr = load_fixture("tiny_cuh2.convel");
+        fr.header.spec_version = 4;
         fr.header.set_time(12.5);
         fr.header.set_units(serde_json::json!({
             "length": "angstrom",
@@ -652,7 +771,7 @@ mod tests {
             let f = frc[i].map(|c| c * (1.0 / lf));
             let a = &fr.atom_data[i];
             assert_eq!(fr.positions.as_f64_row(i), p, "positions row {i}");
-            assert_eq!([a.x(), a.y(), a.z()], p, "atom {i} coordinates");
+            assert_eq!(fr.xyz_at(i), p, "atom {i} coordinates");
             assert_eq!(fr.velocities.as_f64_row(i), v, "velocities row {i}");
             assert_eq!(a.velocity(), Some(v), "atom {i} velocity");
             assert_eq!(fr.forces.as_f64_row(i), f, "forces row {i}");
@@ -661,161 +780,240 @@ mod tests {
     }
 
     #[test]
-    fn v30_clock_without_time_stays_femtoseconds() {
+    fn v30_clock_without_time_stays_natural() {
         let mut fr = load_fixture("tiny_cuh2.con");
         fr.header.spec_version = 3;
         fr.header.metadata.remove("con_spec_minor");
         fr.header.set_time(12.5);
         fr.header
             .set_units(serde_json::json!({"length": "angstrom", "energy": "eV"}));
-        let tf = readcon_core::units::unit_conversion_factor("fs", "ps").unwrap();
         rescale_frame_units(
             &mut fr,
             &serde_json::json!({"length": "angstrom", "energy": "eV", "time": "ps"}),
         )
         .unwrap();
-        assert!((fr.header.time().unwrap() - 12.5 * tf).abs() < 1e-12);
+        assert!((fr.header.time().unwrap() - 12.5).abs() < 1e-12);
     }
 
     fn meta_of(value: serde_json::Value) -> BTreeMap<String, serde_json::Value> {
         value.as_object().unwrap().clone().into_iter().collect()
     }
 
-    #[test]
-    fn pre31_fs_clock_scales_velocities_into_fs() {
-        let mut meta = meta_of(serde_json::json!({
-            "time": 12.5,
-            "timestep": 1.25
-        }));
-        let scale = align_written_v31_time(&mut meta, 2, true).unwrap();
-        let expect = readcon_core::units::unit_conversion_factor("fs", NATURAL_TIME_UNIT).unwrap();
-        assert!((scale - expect).abs() < 1e-15);
-        assert_eq!(meta["units"]["time"], "fs");
-        assert_eq!(meta["time"], 12.5);
-        assert_eq!(meta["timestep"], 1.25);
-        assert!(!meta.contains_key("con_spec_minor"));
+    fn binding_round_trip(fr: &readcon_core::types::ConFrame) -> readcon_core::types::ConFrame {
+        let caller = CallerFrameInfo::from_header(&fr.header);
+        let mut rewritten = readcon_core::writer::binding_rewrite_frame(fr).unwrap();
+        let decision = decide_ingested_frame_clock(
+            &rewritten,
+            Some(&caller),
+            FrameIngestOrigin::BindingRewrite,
+        )
+        .unwrap();
+        apply_ingested_clock_decision(&mut rewritten, &decision);
+        rewritten
     }
 
     #[test]
-    fn pre31_clock_without_velocities_labels_fs() {
-        let mut meta = meta_of(serde_json::json!({"time": 4.0}));
-        let scale = align_written_v31_time(&mut meta, 2, false).unwrap();
-        assert_eq!(scale, 1.0);
-        assert_eq!(meta["units"]["time"], "fs");
-        assert_eq!(meta["time"], 4.0);
-        assert_eq!(meta["units"]["length"], "angstrom");
-    }
-
-    #[test]
-    fn pre31_velocities_without_clock_keep_natural() {
-        let mut meta = meta_of(serde_json::json!({}));
-        let scale = align_written_v31_time(&mut meta, 2, true).unwrap();
-        assert_eq!(scale, 1.0);
-        assert_eq!(meta["units"]["time"], NATURAL_TIME_UNIT);
-    }
-
-    #[test]
-    fn pre31_ps_clock_scales_velocities_into_ps() {
-        let mut meta = meta_of(serde_json::json!({
-            "time": 0.5,
-            "units": {"length": "angstrom", "energy": "eV", "time": "ps"}
-        }));
-        let scale = align_written_v31_time(&mut meta, 2, true).unwrap();
-        let expect = readcon_core::units::unit_conversion_factor("ps", NATURAL_TIME_UNIT).unwrap();
-        assert!((scale - expect).abs() < 1e-12);
-        assert_eq!(meta["units"]["time"], "ps");
-        assert_eq!(meta["time"], 0.5);
-        assert_eq!(meta["units"]["length"], "angstrom");
-    }
-
-    #[test]
-    fn pre31_femtosecond_label_is_the_clock_unit() {
-        let mut meta = meta_of(serde_json::json!({
-            "time": 3.0,
-            "units": {"length": "angstrom", "energy": "eV", "time": "femtosecond"}
-        }));
-        let scale = align_written_v31_time(&mut meta, 3, true).unwrap();
-        assert_eq!(meta["units"]["time"], "fs");
-        let expect = readcon_core::units::unit_conversion_factor("fs", NATURAL_TIME_UNIT).unwrap();
-        assert!((scale - expect).abs() < 1e-15);
-        assert_eq!(meta["time"], 3.0);
-    }
-
-    #[test]
-    fn explicit_minor_zero_with_clock_becomes_minor_one() {
-        let mut meta = meta_of(serde_json::json!({
-            "con_spec_minor": 0,
-            "time": 1.0
-        }));
-        align_written_v31_time(&mut meta, 3, true).unwrap();
-        assert_eq!(meta["con_spec_minor"], 1);
-        assert_eq!(meta["units"]["time"], "fs");
-    }
-
-    #[test]
-    fn v31_round_trip_does_not_rescale() {
-        let mut meta = meta_of(serde_json::json!({
-            "con_spec_minor": 1,
-            "time": 12.5,
-            "timestep": 1.25,
-            "units": {
-                "length": "angstrom",
-                "energy": "eV",
-                "mass": "amu",
-                "time": "ps"
+    fn pre31_clock_keeps_spec_and_leaves_clock_and_velocities_unscaled() {
+        for (fixture, spec, minor, units) in [
+            ("tiny_cuh2.convel", 2, None, None),
+            (
+                "tiny_cuh2.convel",
+                2,
+                None,
+                Some(serde_json::json!({"length": "angstrom", "energy": "eV", "time": "ps"})),
+            ),
+            (
+                "tiny_cuh2.con",
+                2,
+                None,
+                Some(serde_json::json!({"length": "angstrom", "energy": "eV", "time": "fs"})),
+            ),
+            (
+                "tiny_cuh2.convel",
+                3,
+                Some(0),
+                Some(serde_json::json!({"length": "angstrom", "energy": "eV", "time": "ps"})),
+            ),
+            (
+                "tiny_cuh2.convel",
+                3,
+                None,
+                Some(serde_json::json!({"length": "angstrom", "energy": "eV", "time": "ps"})),
+            ),
+            (
+                "tiny_cuh2.convel",
+                3,
+                None,
+                Some(serde_json::json!({"length": "angstrom", "energy": "eV", "time": "fs"})),
+            ),
+        ] {
+            let mut fr = load_fixture(fixture);
+            fr.header.spec_version = spec;
+            match minor {
+                Some(m) => {
+                    fr.header
+                        .metadata
+                        .insert(meta::CON_SPEC_MINOR.to_string(), serde_json::json!(m));
+                }
+                None => {
+                    fr.header.metadata.remove(meta::CON_SPEC_MINOR);
+                }
             }
+            fr.header.set_time(12.5);
+            fr.header.set_timestep(1.25);
+            if let Some(u) = units {
+                fr.header.set_units(u);
+            } else {
+                fr.header.metadata.remove(meta::UNITS);
+            }
+            let first = binding_round_trip(&fr);
+            assert_eq!(first.header.spec_version, spec);
+            assert_eq!(con_spec_minor(&first.header), minor);
+            assert!(first.header.metadata.get(meta::CON_SPEC_PATCH).is_none());
+            assert!((first.header.time().unwrap() - 12.5).abs() < 1e-15);
+            assert!((first.header.timestep().unwrap() - 1.25).abs() < 1e-15);
+            if frame_has_velocities(&fr) {
+                assert!(
+                    (first.velocities.as_f64_row(0)[0] - fr.velocities.as_f64_row(0)[0]).abs()
+                        < 1e-15
+                );
+            }
+            // Second pass is idempotent.
+            let second = binding_round_trip(&first);
+            assert_eq!(second.header.spec_version, spec);
+            assert_eq!(con_spec_minor(&second.header), minor);
+            assert!((second.header.time().unwrap() - 12.5).abs() < 1e-15);
+            assert!((second.header.timestep().unwrap() - 1.25).abs() < 1e-15);
+        }
+    }
+
+    #[test]
+    fn v31_ps_clock_without_velocities_updates_label_and_is_idempotent() {
+        let mut bare = load_fixture("tiny_cuh2.con");
+        assert!(!frame_has_velocities(&bare));
+        mark_v31(&mut bare);
+        bare.header.set_time(12.5);
+        bare.header.set_timestep(1.25);
+        bare.header.set_units(serde_json::json!({
+            "length": "angstrom",
+            "energy": "eV",
+            "mass": "amu",
+            "time": "ps"
         }));
-        let scale = align_written_v31_time(&mut meta, 3, true).unwrap();
-        assert_eq!(scale, 1.0);
-        assert_eq!(meta["units"]["time"], "ps");
-        assert_eq!(meta["time"], 12.5);
-        assert_eq!(meta["timestep"], 1.25);
+        let first = binding_round_trip(&bare);
+        let factor = readcon_core::units::unit_conversion_factor("ps", NATURAL_TIME_UNIT).unwrap();
+        assert_eq!(first.header.spec_version, 3);
+        assert_eq!(con_spec_minor(&first.header), Some(1));
+        assert_eq!(first.header.unit_for("time"), Some(NATURAL_TIME_UNIT));
+        assert!((first.header.time().unwrap() - 12.5 * factor).abs() < 1e-9);
+        assert!((first.header.timestep().unwrap() - 1.25 * factor).abs() < 1e-9);
+
+        let second = binding_round_trip(&first);
+        assert_eq!(second.header.spec_version, 3);
+        assert_eq!(con_spec_minor(&second.header), Some(1));
+        assert_eq!(second.header.unit_for("time"), Some(NATURAL_TIME_UNIT));
+        assert!((second.header.time().unwrap() - 12.5 * factor).abs() < 1e-9);
+        assert!((second.header.timestep().unwrap() - 1.25 * factor).abs() < 1e-9);
     }
 
     #[test]
-    fn v31_clock_without_time_is_not_relabelled_fs() {
-        let mut meta = meta_of(serde_json::json!({
-            "con_spec_minor": 1,
-            "time": 12.5,
-            "units": {"length": "angstrom", "energy": "eV"}
-        }));
-        let err = align_written_v31_time(&mut meta, 3, false).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("clock"), "{msg}");
-        assert!(msg.contains("no units.time"), "{msg}");
-        assert!(meta["units"].get("time").is_none());
-        assert_eq!(meta["time"], 12.5);
-    }
-
-    #[test]
-    fn frame_without_clock_or_velocities_invents_no_time() {
-        let mut meta = meta_of(serde_json::json!({}));
-        let scale = align_written_v31_time(&mut meta, 2, false).unwrap();
-        assert_eq!(scale, 1.0);
-        assert!(!meta.contains_key("units"));
-    }
-
-    #[test]
-    fn binding_stamp_needs_the_caller_only_when_it_hides_the_clock() {
-        let plain = load_fixture("tiny_cuh2.convel");
-        let stamped = readcon_core::writer::binding_rewrite_frame(&plain).unwrap();
-        assert!(!written_frame_needs_caller_clock(&stamped));
-
-        let mut clock = plain.clone();
-        clock.header.set_time(12.5);
-        let stamped = readcon_core::writer::binding_rewrite_frame(&clock).unwrap();
-        assert!(written_frame_needs_caller_clock(&stamped));
-
-        let mut v31 = plain;
+    fn v31_ps_clock_with_velocities_updates_label_and_is_idempotent() {
+        let mut v31 = load_fixture("tiny_cuh2.convel");
         mark_v31(&mut v31);
         v31.header.set_time(12.5);
+        v31.header.set_timestep(1.25);
         v31.header.set_units(serde_json::json!({
             "length": "angstrom",
             "energy": "eV",
             "mass": "amu",
             "time": "ps"
         }));
-        let stamped = readcon_core::writer::binding_rewrite_frame(&v31).unwrap();
-        assert!(!written_frame_needs_caller_clock(&stamped));
+        let vx = v31.velocities.as_f64_row(0)[0];
+        let first = binding_round_trip(&v31);
+        let factor = readcon_core::units::unit_conversion_factor("ps", NATURAL_TIME_UNIT).unwrap();
+        assert_eq!(first.header.spec_version, 3);
+        assert_eq!(con_spec_minor(&first.header), Some(1));
+        assert_eq!(first.header.unit_for("time"), Some(NATURAL_TIME_UNIT));
+        assert!((first.header.time().unwrap() - 12.5 * factor).abs() < 1e-9);
+        assert!((first.header.timestep().unwrap() - 1.25 * factor).abs() < 1e-9);
+        assert!((first.velocities.as_f64_row(0)[0] - vx).abs() < 1e-15);
+
+        let second = binding_round_trip(&first);
+        assert_eq!(second.header.unit_for("time"), Some(NATURAL_TIME_UNIT));
+        assert!((second.header.time().unwrap() - 12.5 * factor).abs() < 1e-9);
+        assert!((second.velocities.as_f64_row(0)[0] - vx).abs() < 1e-15);
+    }
+
+    #[test]
+    fn v31_clock_without_time_is_not_relabelled_fs() {
+        let mut fr = load_fixture("tiny_cuh2.con");
+        mark_v31(&mut fr);
+        fr.header.set_time(12.5);
+        fr.header
+            .set_units(serde_json::json!({"length": "angstrom", "energy": "eV"}));
+        let first = binding_round_trip(&fr);
+        assert_eq!(first.header.spec_version, 3);
+        assert_eq!(con_spec_minor(&first.header), Some(1));
+        assert!(first.header.unit_for("time").is_none());
+        assert!((first.header.time().unwrap() - 12.5).abs() < 1e-15);
+    }
+
+    #[test]
+    fn major4_clock_keeps_declared_unit_and_rejects_missing_unit() {
+        let mut fr = load_fixture("tiny_cuh2.convel");
+        fr.header.spec_version = 4;
+        fr.header.set_time(12.5);
+        fr.header.set_timestep(1.25);
+        fr.header.set_units(serde_json::json!({
+            "length": "angstrom",
+            "energy": "eV",
+            "mass": "amu",
+            "time": "ps"
+        }));
+        let stored = binding_round_trip(&fr);
+        assert_eq!(stored.header.spec_version, 4);
+        assert_eq!(stored.header.unit_for("time"), Some("ps"));
+        assert!((stored.header.time().unwrap() - 12.5).abs() < 1e-15);
+
+        let mut missing = load_fixture("tiny_cuh2.convel");
+        missing.header.spec_version = 4;
+        missing.header.set_units(serde_json::json!({
+            "length": "angstrom",
+            "energy": "eV",
+            "mass": "amu"
+        }));
+        let err = decide_ingested_frame_clock(&missing, None, FrameIngestOrigin::BindingRewrite)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("units.time"), "{err}");
+    }
+
+    #[test]
+    fn raw_text_origin_keeps_frame_unchanged() {
+        let mut fr = load_fixture("tiny_cuh2.con");
+        mark_v31(&mut fr);
+        fr.header.set_time(12.5);
+        fr.header.set_units(serde_json::json!({
+            "length": "angstrom",
+            "energy": "eV",
+            "time": "ps"
+        }));
+        let decision = decide_ingested_frame_clock(&fr, None, FrameIngestOrigin::RawText).unwrap();
+        assert!(!apply_ingested_clock_decision(&mut fr, &decision));
+        assert_eq!(fr.header.spec_version, 3);
+        assert_eq!(fr.header.unit_for("time"), Some("ps"));
+        assert!((fr.header.time().unwrap() - 12.5).abs() < 1e-15);
+    }
+
+    #[test]
+    fn frame_without_clock_or_velocities_invents_no_time() {
+        let fr = load_fixture("tiny_cuh2.con");
+        let caller = CallerFrameInfo::from_metadata(2, &meta_of(serde_json::json!({})));
+        let decision =
+            decide_ingested_frame_clock(&fr, Some(&caller), FrameIngestOrigin::BindingRewrite)
+                .unwrap();
+        assert!(decision.time.is_none());
+        assert!(decision.timestep.is_none());
+        assert!(decision.time_unit_label.is_none());
     }
 }

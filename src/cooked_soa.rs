@@ -79,8 +79,8 @@ impl CookedSoa {
         out.extend_from_slice(&[0u8; 3]);
         out.extend_from_slice(&0u32.to_le_bytes());
 
-        for a in &frame.atom_data {
-            for c in [a.x(), a.y(), a.z()] {
+        for i in 0..n {
+            for c in frame.xyz_at(i) {
                 out.extend_from_slice(&c.to_le_bytes());
             }
         }
@@ -275,9 +275,8 @@ mod tests {
         assert!(bytes.len() > HEADER_LEN);
         let cooked = CookedSoa::decode(&bytes).unwrap();
         assert_eq!(cooked.natoms as usize, fr.atom_data.len());
-        for (i, a) in fr.atom_data.iter().enumerate() {
-            assert_eq!(cooked.positions[i], [a.x(), a.y(), a.z()]);
-        }
+        let coords: Vec<_> = (0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect();
+        assert_eq!(cooked.positions, coords);
         assert!(cooked.forces.is_none());
     }
 
@@ -290,7 +289,7 @@ mod tests {
         assert!(cooked.forces.is_some());
         let forces = cooked.forces.as_ref().unwrap();
         for (i, a) in fr.atom_data.iter().enumerate() {
-            assert_eq!(cooked.positions[i], [a.x(), a.y(), a.z()]);
+            assert_eq!(cooked.positions[i], fr.xyz_at(i));
             if let Some(f) = a.force() {
                 assert_eq!(forces[i], f);
             }
@@ -308,7 +307,7 @@ mod tests {
         let forces = cooked.forces.as_ref().unwrap();
         let vels = cooked.velocities.as_ref().unwrap();
         for (i, a) in fr.atom_data.iter().enumerate() {
-            assert_eq!(cooked.positions[i], [a.x(), a.y(), a.z()]);
+            assert_eq!(cooked.positions[i], fr.xyz_at(i));
             if let Some(f) = a.force() {
                 assert_eq!(forces[i], f);
             }

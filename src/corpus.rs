@@ -948,14 +948,26 @@ impl ConCorpus {
     ) -> Result<Vec<PreparedIndexPuts>> {
         let mut out = Vec::new();
         for (frame_idx, item) in (start_idx..).zip(Self::raw_frame_spans(file_contents)) {
-            let (frame, blob) = item?;
-            let fk = FrameKey { traj_id, frame_idx };
-            out.push(Self::build_index_puts(
-                fk,
+            let (mut frame, blob) = item?;
+            let decision = crate::units_canon::decide_ingested_frame_clock(
                 &frame,
-                blob.to_owned(),
-                compress,
-            )?);
+                None,
+                crate::units_canon::FrameIngestOrigin::RawText,
+            )?;
+            let blob = if crate::units_canon::apply_ingested_clock_decision(&mut frame, &decision) {
+                let mut buf = Cursor::new(Vec::new());
+                {
+                    let mut w = ConFrameWriter::with_float_format(&mut buf, FloatFormat::RoundTrip);
+                    w.write_frame(&frame)
+                        .map_err(|e| Error::Parse(format!("serialize: {e}")))?;
+                }
+                String::from_utf8(buf.into_inner())
+                    .map_err(|e| Error::Message(format!("utf8: {e}")))?
+            } else {
+                blob.to_owned()
+            };
+            let fk = FrameKey { traj_id, frame_idx };
+            out.push(Self::build_index_puts(fk, &frame, blob, compress)?);
         }
         Ok(out)
     }
@@ -2056,7 +2068,7 @@ impl ConCorpus {
         }
         // Fallback: authoritative CON text → parse (never invent from indexes alone).
         let fr = self.get_frame(key)?;
-        Ok(fr.atom_data.iter().map(|a| [a.x(), a.y(), a.z()]).collect())
+        Ok((0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect())
     }
 
     /// Prefer cooked forces when the RCSO flag block is present (**no CON parse** on hit);
@@ -4143,20 +4155,17 @@ mod tests {
         assert!(db.get_cooked_soa_bytes(key).unwrap().is_none());
         let pos_via_parse = db.get_positions(key).unwrap();
         let fr = db.get_frame(key).unwrap();
-        assert_eq!(pos_via_parse.len(), fr.atom_data.len());
-        for (i, a) in fr.atom_data.iter().enumerate() {
-            assert_eq!(pos_via_parse[i], [a.x(), a.y(), a.z()]);
-        }
+        let coords: Vec<_> = (0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect();
+        assert_eq!(pos_via_parse, coords);
 
         let text_before = db.get_frame_text(key).unwrap();
         let h_before = db.frame_hash(key).unwrap();
         let nbytes = db.cook_frame(key).unwrap();
         assert!(nbytes > 0);
         let cooked = db.get_cooked_soa(key).unwrap().expect("cooked present");
-        assert_eq!(cooked.natoms as usize, fr.atom_data.len());
-        for (i, a) in fr.atom_data.iter().enumerate() {
-            assert_eq!(cooked.positions[i], [a.x(), a.y(), a.z()]);
-        }
+        let coords: Vec<_> = (0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect();
+        assert_eq!(cooked.natoms as usize, coords.len());
+        assert_eq!(cooked.positions, coords);
         // CON authority unchanged
         assert_eq!(db.get_frame_text(key).unwrap(), text_before);
         assert_eq!(db.frame_hash(key).unwrap().to_bytes(), h_before.to_bytes());
@@ -4215,14 +4224,7 @@ mod tests {
         assert!(db.get_cooked_soa(key).unwrap().is_none());
         let pos = db.get_positions(key).unwrap();
         assert_eq!(pos.len(), fr.atom_data.len());
-        assert_eq!(
-            pos[0],
-            [
-                fr.atom_data[0].x(),
-                fr.atom_data[0].y(),
-                fr.atom_data[0].z()
-            ]
-        );
+        assert_eq!(pos[0], fr.xyz_at(0));
     }
 
     #[test]
@@ -4296,7 +4298,7 @@ mod tests {
         db.append_trajectory_path(1, fixture("tiny_cuh2_forces.con"))
             .unwrap();
         let fr = db.get_frame(key).unwrap();
-        let expect_pos: Vec<_> = fr.atom_data.iter().map(|a| [a.x(), a.y(), a.z()]).collect();
+        let expect_pos: Vec<_> = (0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect();
         let expect_f: Vec<_> = fr
             .atom_data
             .iter()
@@ -4331,7 +4333,7 @@ mod tests {
             .unwrap();
         assert!(!db.has_valid_cooked_soa(key).unwrap());
         let fr = db.get_frame(key).unwrap();
-        let expect_pos: Vec<_> = fr.atom_data.iter().map(|a| [a.x(), a.y(), a.z()]).collect();
+        let expect_pos: Vec<_> = (0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect();
         let expect_f: Vec<_> = fr
             .atom_data
             .iter()
@@ -4378,8 +4380,8 @@ mod tests {
         let text = db.get_frame_text(key).unwrap();
         let h = db.frame_hash(key).unwrap();
         let mut fr = db.get_frame(key).unwrap();
-        let con_x = fr.atom_data[0].x();
-        fr.atom_data[0].set_x(99.0);
+        let con_x = fr.x_at(0);
+        fr.set_x_at(0, 99.0);
         let poison = crate::cooked_soa::CookedSoa::encode_frame(&fr).unwrap();
         {
             let _gate = db.write_guard();
@@ -4677,10 +4679,10 @@ mod tests {
         // inside 3 A but is not in that cutoff graph; displace a Cu.
         let cu = fr
             .atom_data
-            .iter_mut()
-            .find(|a| a.symbol.as_ref() == "Cu")
+            .iter()
+            .position(|a| a.symbol.as_ref() == "Cu")
             .expect("Cu");
-        cu.set_z(cu.z() + 10.0);
+        fr.set_z_at(cu, fr.z_at(cu) + 10.0);
         let mut buf = Cursor::new(Vec::new());
         {
             let mut w = ConFrameWriter::new(&mut buf);
@@ -4986,8 +4988,8 @@ mod tests {
         assert_eq!(stored.header.angles, source.header.angles);
         assert_eq!(stored.header.masses_per_type, source.header.masses_per_type);
         assert_eq!(stored.atom_data.len(), source.atom_data.len());
-        for (got, exp) in stored.atom_data.iter().zip(source.atom_data.iter()) {
-            assert_eq!((got.x(), got.y(), got.z()), (exp.x(), exp.y(), exp.z()));
+        for i in 0..stored.atom_data.len() {
+            assert_eq!(stored.xyz_at(i), source.xyz_at(i));
         }
     }
 
@@ -5240,10 +5242,7 @@ mod tests {
         let reread = db.get_frame(key);
         match reread {
             Ok(frame) => {
-                assert_ne!(
-                    frame.atom_data[0].x(),
-                    parsed_one(&original).atom_data[0].x()
-                );
+                assert_ne!(frame.x_at(0), parsed_one(&original).x_at(0));
                 assert_ne!(
                     frame.header.masses_per_type,
                     parsed_one(&original).header.masses_per_type

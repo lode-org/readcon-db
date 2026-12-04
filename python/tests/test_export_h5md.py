@@ -10,6 +10,10 @@ FIXTURE = Path(__file__).resolve().parents[2] / "resources" / "test"
 NATURAL_TIME = "(amu*angstrom^2/eV)^0.5"
 
 
+def natural_ps(t: float) -> float:
+    return t * unit_conversion_factor(NATURAL_TIME, "ps")
+
+
 def natural_angstrom_per_ps(v_natural: float) -> float:
     """D10: natural-unit velocity to Angstrom/ps."""
     return v_natural / unit_conversion_factor(NATURAL_TIME, "ps")
@@ -460,7 +464,7 @@ def test_export_h5md_i_times_timestep(tmp_path):
     with h5py.File(out, "r") as f:
         t = f["particles/all/position/time"][:]
         assert abs(float(t[0]) - 0.0) < 1e-12
-        assert abs(float(t[1]) - 0.01) < 1e-12
+        assert abs(float(t[1]) - natural_ps(10.0)) < 1e-9
 
 
 def test_export_h5md_writes_header_time(tmp_path):
@@ -479,9 +483,9 @@ def test_export_h5md_writes_header_time(tmp_path):
     with h5py.File(out, "r") as f:
         t = f["particles/all/position/time"][:]
         assert t.shape == (1,)
-        assert abs(float(t[0]) - 0.0125) < 1e-12
+        assert abs(float(t[0]) - natural_ps(12.5)) < 1e-9
         et = f["particles/all/box/edges/time"][:]
-        assert abs(float(et[0]) - 0.0125) < 1e-12
+        assert abs(float(et[0]) - natural_ps(12.5)) < 1e-9
         assert f["particles/all/box/edges/value"].shape[0] == 1
 
 
@@ -538,8 +542,8 @@ def test_export_h5md_set_units_keeps_dest_time(tmp_path):
     with h5py.File(before, "r") as a, h5py.File(after, "r") as b:
         ta = float(a["particles/all/position/time"][0])
         tb = float(b["particles/all/position/time"][0])
-        assert abs(ta - 0.0125) < 1e-12
-        assert abs(tb - 0.0125) < 1e-12
+        assert abs(ta - natural_ps(12.5)) < 1e-9
+        assert abs(tb - natural_ps(12.5)) < 1e-9
         assert _as_str(b["particles/all/position/time"].attrs["unit"]) == "ps"
 
 
@@ -550,7 +554,7 @@ def test_export_h5md_velocity_time_unit_override_fs(tmp_path):
     db.export_h5md(1, str(out), velocity_time_unit="fs")
     with h5py.File(out, "r") as f:
         v = float(f["particles/all/velocity/value"][0, 0, 0])
-    assert abs(v - 1.234) < 1e-9
+    assert abs(v - natural_angstrom_per_ps(0.001234)) < 1e-6
 
 
 def test_eon36_convel_mdanalysis_velocity_unit_and_ke(tmp_path):

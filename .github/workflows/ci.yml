@@ -61,7 +61,7 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install maturin pytest numpy h5py MDAnalysis ase "readcon==0.23.2"
+          python -m pip install maturin pytest numpy h5py MDAnalysis ase "readcon==0.25.0"
       - name: Build the wheel
         working-directory: python
         run: maturin build --locked --release --features python --out ../dist

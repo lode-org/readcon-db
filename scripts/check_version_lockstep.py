@@ -27,7 +27,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 # The published writer whose CON and JSON round trips the tests rely on.
 # Atom-id correspondence needs 0.21.0 or newer.
-READCON_CORE_PIN = "=0.23.2"
+READCON_CORE_PIN = "=0.25.0"
 
 
 def read(root, rel):

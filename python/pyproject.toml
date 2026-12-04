@@ -6,11 +6,11 @@ build-backend = "maturin"
 name = "readcon-db"
 dynamic = ["version"]
 description = "Mmap CON corpus store (LMDB/Heed) with xxHash exact match"
-# readcon 0.23 needs Python 3.10.
+# readcon 0.25 needs Python 3.10.
 requires-python = ">=3.10"
 # ArchiveReader and append_trajectory_frames work on readcon objects. The
 # range follows the readcon-core pin in Cargo.toml.
-dependencies = ["readcon>=0.23,<0.24"]
+dependencies = ["readcon>=0.25,<0.26"]
 license = { text = "MIT" }
 readme = { file = "../README.md", content-type = "text/markdown" }
 

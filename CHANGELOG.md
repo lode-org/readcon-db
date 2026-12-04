@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.3.0 - 2026-12-03
+#### Build system
+- require readcon-core 0.25.0
+#### Bug Fixes
+- store CON major 4 frames
+- below major 4, the clock and the velocities use the natural time unit from `velocity_file_time_unit`; major 4 uses `units.time`
+- a pre-3.1 clock keeps the caller's spec and is not scaled; a v3.1 clock is reconciled with or without velocities
+#### Tests
+- round-trip CON major 4 fixtures and keep a major 3 ingest
+
 ## v0.2.5 - 2026-11-28
 #### Features
 - (**python**) expose the observation archive writer - (791f832) - *HaoZeke*

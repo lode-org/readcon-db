@@ -81,7 +81,7 @@ struct Handle {
     corpus: Arc<ConCorpus>,
     last_keys: Vec<FrameKey>,
     last_error: String,
-    /// D10 override for H5MD velocity conversion. Empty means the frame rule.
+    /// Passed to `velocity_file_time_unit`. Empty means no override.
     velocity_time_unit: Option<String>,
 }
 
@@ -1388,8 +1388,8 @@ fn collect_h5md_handle(
         })
 }
 
-/// Override D10 for later `rkrdb_h5md_*` calls.
-/// The same unit is the clock when a v3.1 frame has no `units.time`.
+/// Pass a time unit through to `velocity_file_time_unit` for later `rkrdb_h5md_*` calls.
+/// Below major 4 the core ignores it. At major 4 it must match `units.time`.
 /// NULL clears the override.
 ///
 /// # Safety
@@ -2393,7 +2393,17 @@ mod tests {
                 rkrdb_h5md_times(id, 2, t0.as_mut_ptr(), t0.len(), &mut nt0),
                 RKRDB_OK
             );
-            assert!((t0[0] - 0.0125).abs() < 1e-12, "dest time fs->ps {}", t0[0]);
+            let natural = {
+                let unit =
+                    readcon_core::units::velocity_file_time_unit(3, &serde_json::Map::new(), None)
+                        .unwrap();
+                12.5 * readcon_core::units::unit_conversion_factor(&unit, "ps").unwrap()
+            };
+            assert!(
+                (t0[0] - natural).abs() < 1e-9,
+                "dest time natural->ps {}",
+                t0[0]
+            );
             let tunits =
                 CString::new(r#"{"length":"angstrom","energy":"eV","time":"ps"}"#).unwrap();
             let mut nset2 = 0u32;
@@ -2408,25 +2418,12 @@ mod tests {
                 RKRDB_OK
             );
             assert!(
-                (t1[0] - 0.0125).abs() < 1e-12,
+                (t1[0] - t0[0]).abs() < 1e-12,
                 "dest time after set_units time {}",
                 t1[0]
             );
             assert_eq!(rkrdb_close(id), RKRDB_OK);
         }
-    }
-
-    fn c_last_error(id: usize) -> String {
-        let mut buf = [0i8; 512];
-        let n = unsafe { rkrdb_last_error(id, buf.as_mut_ptr(), buf.len()) };
-        assert!(n > 0, "rkrdb_last_error -> {n}");
-        let msg = unsafe { CStr::from_ptr(buf.as_ptr()) }
-            .to_str()
-            .unwrap()
-            .to_string();
-        assert_ne!(msg, "-1", "status code replaced the message");
-        assert_ne!(msg, "-3", "status code replaced the message");
-        msg
     }
 
     fn assert_h5md_readers(id: usize, code: c_int) {
@@ -2497,36 +2494,53 @@ mod tests {
                 RKRDB_OK
             );
         }
-        assert_h5md_readers(id, RKRDB_ERR);
-        let detail = c_last_error(id);
-        assert!(detail.contains("no units.time"), "{detail}");
-        assert!(detail.contains("clock"), "{detail}");
-
-        let mut before = vec![0i8; 4096];
-        let units = CString::new(r#"{"length":"nm","time":"ps"}"#).unwrap();
-        let mut nset = 99u32;
+        let mut shape_frames = 0u32;
+        let mut shape_atoms = 0u32;
         unsafe {
-            assert!(
-                rkrdb_get_frame_text(id, 1, 0, before.as_mut_ptr(), before.len()) > 0,
-                "frame text before set_units"
+            assert_eq!(
+                rkrdb_h5md_shape(id, 1, &mut shape_frames, &mut shape_atoms),
+                RKRDB_OK
             );
-            assert_eq!(rkrdb_set_units(id, 1, units.as_ptr(), &mut nset), RKRDB_ERR);
         }
-        assert_eq!(nset, 99, "failed set_units must not report a rewrite");
-        let set_detail = c_last_error(id);
-        assert!(set_detail.contains("no units.time"), "{set_detail}");
-        assert!(set_detail.contains("clock"), "{set_detail}");
-
-        let mut after = vec![0i8; 4096];
+        assert_eq!(shape_frames, 1);
+        let mut times = [0.0f64; 4];
+        let mut nt = 0u32;
         unsafe {
-            assert!(
-                rkrdb_get_frame_text(id, 1, 0, after.as_mut_ptr(), after.len()) > 0,
-                "frame text after set_units"
+            assert_eq!(
+                rkrdb_h5md_times(id, 1, times.as_mut_ptr(), times.len(), &mut nt),
+                RKRDB_OK
             );
-            let before_s = CStr::from_ptr(before.as_ptr()).to_str().unwrap();
-            let after_s = CStr::from_ptr(after.as_ptr()).to_str().unwrap();
-            assert_eq!(before_s, after_s);
-            assert!(before_s.contains("12.5"), "{before_s}");
+        }
+        let natural = {
+            let unit =
+                readcon_core::units::velocity_file_time_unit(3, &serde_json::Map::new(), None)
+                    .unwrap();
+            12.5 * readcon_core::units::unit_conversion_factor(&unit, "ps").unwrap()
+        };
+        assert!((times[0] - natural).abs() < 1e-9, "got {}", times[0]);
+
+        let units = CString::new(r#"{"length":"nm","time":"ps"}"#).unwrap();
+        let mut nset = 0u32;
+        unsafe {
+            assert_eq!(rkrdb_set_units(id, 1, units.as_ptr(), &mut nset), RKRDB_OK);
+        }
+        assert!(nset >= 1);
+        let mut times_after = [0.0f64; 4];
+        let mut nt_after = 0u32;
+        unsafe {
+            assert_eq!(
+                rkrdb_h5md_times(
+                    id,
+                    1,
+                    times_after.as_mut_ptr(),
+                    times_after.len(),
+                    &mut nt_after
+                ),
+                RKRDB_OK
+            );
+        }
+        assert!((times_after[0] - natural).abs() < 1e-9);
+        unsafe {
             assert_eq!(rkrdb_close(id), RKRDB_OK);
             assert_eq!(rkrdb_h5md_shape(id, 1, &mut nf, &mut na), RKRDB_NULL);
         }
@@ -2615,8 +2629,8 @@ mod tests {
         };
         assert_eq!(stored.header.boxl, source.header.boxl);
         assert_eq!(stored.header.masses_per_type, source.header.masses_per_type);
-        assert_eq!(stored.atom_data[0].x(), source.atom_data[0].x());
-        assert_eq!(stored.atom_data[1].x(), source.atom_data[1].x());
+        assert_eq!(stored.x_at(0), source.x_at(0));
+        assert_eq!(stored.x_at(1), source.x_at(1));
         unsafe {
             assert_eq!(rkrdb_close(id), RKRDB_OK);
         }

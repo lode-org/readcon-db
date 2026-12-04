@@ -1,6 +1,6 @@
 [package]
 name = "readcon-db"
-version = "0.2.5"
+version = "0.3.0"
 edition = "2021"
 description = "Mmap-backed CON frame corpus (Heed/LMDB), xxHash exact match, multi-language FFI"
 license = "MIT"
@@ -30,15 +30,12 @@ mpi = ["dep:mpi"]
 [dependencies]
 heed = "0.21"
 # The pinned writer provides exact numeric CON and JSON round trips.
-readcon-core = "=0.23.2"
-# readcon-core installs mimalloc as the global allocator and has no
-# feature to turn that off. The C objects default to initial-exec TLS,
-# which sets DF_STATIC_TLS on this cdylib. Cargo unifies
-# local_dynamic_tls onto that same mimalloc.
-mimalloc = { version = "0.1.43", default-features = false, features = [
-  "extended",
-  "local_dynamic_tls",
-] }
+# readcon-core 0.24+ installs mimalloc only with `mimalloc-allocator`.
+# A library must not enable that feature. This crate does not, and it
+# does not register its own global allocator, so the process keeps the
+# system allocator. A direct mimalloc dependency would link another copy
+# without installing it.
+readcon-core = "=0.25.0"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
