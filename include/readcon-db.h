@@ -84,10 +84,10 @@ int rkrdb_extend_trajectory_units(size_t id, uint64_t traj_id, const char *path,
                                   const char *units_json, uint32_t *out_n_frames);
 /**
  * Convert stored numbers and rewrite CON units. `units_json` required.
- * A v3.1 frame with a clock or velocities and no units.time returns
- * RKRDB_ERR. The missing time unit is not read as fs. The message is
- * left in rkrdb_last_error. v1, v2, and v3.0 clocks with no units.time
- * still convert as fs.
+ * Below major 4 a time-label change does not rescale the clock or the
+ * velocities. Major 4 scales both by units.time, and a missing units.time
+ * returns RKRDB_ERR when the frame has a clock or velocities. The message
+ * is left in rkrdb_last_error.
  */
 int rkrdb_set_units(size_t id, uint64_t traj_id, const char *units_json, uint32_t *out_n_frames);
 /** Frame units JSON into `buf` (NUL-terminated). */
@@ -173,9 +173,9 @@ int rkrdb_h5md_edges(size_t id, uint64_t traj_id, double *out, size_t cap);
 int rkrdb_h5md_forces(size_t id, uint64_t traj_id, double *out, size_t cap);
 int rkrdb_h5md_velocities(size_t id, uint64_t traj_id, double *out, size_t cap);
 /**
- * Override the D10 velocity time unit for later `rkrdb_h5md_*` calls.
- * The same unit is the clock when a v3.1 frame has time or timestep and
- * no units.time. A present units.time still scales the clock.
+ * Pass a time unit through to velocity_file_time_unit for later
+ * `rkrdb_h5md_*` calls. Below major 4 the core ignores it. At major 4 a
+ * value that differs from units.time returns RKRDB_ERR.
  * `unit == NULL` clears the override. A non-NULL unit must be a time
  * expression (`fs`, or `(amu*angstrom^2/eV)^0.5`).
  */
@@ -481,8 +481,8 @@ public:
     return true;
   }
 
-  /// D10 override. Also the clock unit when a v3.1 frame has no units.time.
-  /// `unit == nullptr` clears it.
+  /// Passed through to velocity_file_time_unit. Does not replace the unit
+  /// it assigns. `unit == nullptr` clears it.
   void set_velocity_time_unit(const char *unit) {
     int st = rkrdb_set_velocity_time_unit(id_, unit);
     if (st != RKRDB_OK)
