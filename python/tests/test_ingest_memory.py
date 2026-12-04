@@ -355,7 +355,9 @@ def _assert_natural_clock(found, spec, minor, vx):
 
 
 def test_v2_clock_without_units_agrees(tmp_path):
-    text = _spec_line("tiny_cuh2.convel", '{"con_spec_version":2,"time":12.5,"timestep":1.25}')
+    text = _spec_line(
+        "tiny_cuh2.convel", '{"con_spec_version":2,"time":12.5,"timestep":1.25}'
+    )
     _assert_natural_clock(_three_paths(tmp_path, text), 2, None, 0.001234)
 
 
@@ -509,7 +511,9 @@ def test_read_con_major4_then_spec2_fs_clock_only_chunk(tmp_path):
     dbs["str"] = db_str
 
     db_list = ConCorpus(str(tmp_path / "list"))
-    db_list.append_trajectory_frames(1, list(readcon.read_con_string(text)), source="list")
+    db_list.append_trajectory_frames(
+        1, list(readcon.read_con_string(text)), source="list"
+    )
     dbs["list"] = db_list
 
     read = readcon.read_con(str(path))
@@ -812,10 +816,9 @@ def test_mixed_spec_multiframe_three_paths_agree(tmp_path):
     dbs["str"] = db_str
 
     db_list = ConCorpus(str(tmp_path / "list"))
-    assert (
-        db_list.append_trajectory_frames(1, list(readcon.read_con_string(text)), source="list")
-        == len(frames_spec)
-    )
+    assert db_list.append_trajectory_frames(
+        1, list(readcon.read_con_string(text)), source="list"
+    ) == len(frames_spec)
     dbs["list"] = db_list
 
     read = readcon.read_con(str(path))
@@ -824,7 +827,9 @@ def test_mixed_spec_multiframe_three_paths_agree(tmp_path):
     assert db_read.append_trajectory_frames(1, read, source="read") == len(frames_spec)
     dbs["read"] = db_read
 
-    all_times = {mode: _h5_times(db, tmp_path / f"{mode}.h5") for mode, db in dbs.items()}
+    all_times = {
+        mode: _h5_times(db, tmp_path / f"{mode}.h5") for mode, db in dbs.items()
+    }
     for idx, (_t, want_spec, want_ps) in enumerate(frames_spec):
         for mode, db in dbs.items():
             header = json.loads(db.get_frame_text(1, idx).splitlines()[1])
