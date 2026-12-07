@@ -1,0 +1,1 @@
+`ConCorpus::positions_f64` and Python `positions_f64` return one frame's coordinates as contiguous row-major `f64` (`n` by 3). A float64 row-major positions column is copied in one slice. Any other column is read with `x_at`, `y_at`, and `z_at`. The cooked blob is not consulted. Python returns a writable C-contiguous NumPy array.

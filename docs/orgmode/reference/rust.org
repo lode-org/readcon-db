@@ -111,3 +111,7 @@ join_drained_roots(&[dest_a, dest_b], joined)?;
 See @@rst::doc:`/cooked-soa`@@.
 Tier is opt-in; the =.con= text remains authority.
 Bindings expose cook / delete / has-valid / positions / forces / velocities.
+=ConCorpus::positions_f64= returns one frame as contiguous row-major
+=f64= (=3 * n=). A float64 row-major positions column is copied in one
+slice. Any other column is read with =x_at= / =y_at= / =z_at=. The
+cooked blob is not read. =get_positions= still prefers that blob.

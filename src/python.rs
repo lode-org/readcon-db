@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use pyo3::buffer::PyBuffer;
 use pyo3::create_exception;
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -778,6 +779,37 @@ impl PyConCorpus {
         self.inner
             .recook_all()
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))
+    }
+
+    /// Row-major coordinates as a NumPy `(n, 3)` `float64` array.
+    ///
+    /// A float64 row-major positions column is copied in one slice. Any
+    /// other column is read with `x_at`, `y_at`, and `z_at`. The cooked
+    /// blob is not read. `get_positions` prefers that blob and returns a
+    /// list of triples.
+    fn positions_f64(&self, py: Python<'_>, traj_id: u64, frame_idx: u32) -> PyResult<Py<PyAny>> {
+        let flat = py
+            .detach(|| {
+                self.inner
+                    .positions_f64(FrameKey { traj_id, frame_idx })
+                    .map_err(|e| e.to_string())
+            })
+            .map_err(PyRuntimeError::new_err)?;
+        if flat.len() % 3 != 0 {
+            return Err(PyRuntimeError::new_err(
+                "position column length is not a multiple of 3",
+            ));
+        }
+        let n = flat.len() / 3;
+        let np = py
+            .import("numpy")
+            .map_err(|_| PyRuntimeError::new_err("positions_f64 requires numpy"))?;
+        let kw = PyDict::new(py);
+        kw.set_item("dtype", "float64")?;
+        kw.set_item("order", "C")?;
+        let arr = np.call_method("empty", ((n, 3),), Some(&kw))?;
+        PyBuffer::<f64>::get(&arr)?.copy_from_slice(py, &flat)?;
+        Ok(arr.unbind())
     }
 
     /// Prefer frames_soa; fallback parse CON. List of (x,y,z).

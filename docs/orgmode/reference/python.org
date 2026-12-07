@@ -136,3 +136,7 @@ Standalone: =examples/mpi_bcast_frame.py=.
 See @@rst::doc:`/cooked-soa`@@.
 Tier is opt-in; the =.con= text remains authority.
 Bindings expose cook / delete / has-valid / positions / forces / velocities.
+=positions_f64(traj_id, frame_idx)= returns a writable C-contiguous
+NumPy =(n, 3)= =float64= array copied from the parsed positions column.
+It matches =x_at= / =y_at= / =z_at= and does not read the cooked blob.
+=get_positions= still prefers that blob and returns a list of triples.

@@ -295,6 +295,26 @@ fn prepared_bytes(prepared: &[PreparedIndexPuts]) -> usize {
         .fold(0usize, |n, p| n.saturating_add(p.stored.len()))
 }
 
+/// `3 * n` row-major doubles from `frame.positions`.
+///
+/// `f64_rows3` is the column allocation when it is float64, three columns,
+/// and row-major. Anything else is read one row at a time, which is the
+/// `x_at` / `y_at` / `z_at` path.
+fn positions_column_f64(frame: &ConFrame) -> Vec<f64> {
+    let n = frame.atom_data.len();
+    let need = n.saturating_mul(3);
+    if let Some(rows) = frame.positions.f64_rows3() {
+        if rows.len() == need {
+            return rows.to_vec();
+        }
+    }
+    let mut out = Vec::with_capacity(need);
+    for i in 0..n {
+        out.extend_from_slice(&frame.xyz_at(i));
+    }
+    out
+}
+
 impl ConCorpus {
     /// Create or open a corpus at `path` with the default map size.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -2058,6 +2078,18 @@ impl ConCorpus {
         Ok(self
             .get_cooked_soa_bytes(key)?
             .and_then(|b| crate::cooked_soa::CookedSoa::try_decode(&b)))
+    }
+
+    /// Row-major `x, y, z` doubles for every atom of one frame (`3 * n`).
+    ///
+    /// A float64 row-major positions column is copied in one slice. Any
+    /// other column is gathered with [`ConFrame::xyz_at`], the same values
+    /// [`ConFrame::x_at`], [`ConFrame::y_at`], and [`ConFrame::z_at`] read.
+    /// The cooked SoA blob is not consulted: this follows the parsed CON
+    /// text, which stays the authority.
+    pub fn positions_f64(&self, key: FrameKey) -> Result<Vec<f64>> {
+        let frame = self.get_frame(key)?;
+        Ok(positions_column_f64(&frame))
     }
 
     /// Prefer valid cooked SoA (**no CON parse** on hit); otherwise parse CON text in `frames`.
@@ -4280,6 +4312,53 @@ mod tests {
             .select(&Select::new().exact_composition("Cu:2|H:2"))
             .unwrap();
         assert!(form.len() >= 2);
+    }
+
+    #[test]
+    fn positions_f64_matches_per_atom_coordinates() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let key = FrameKey {
+            traj_id: 1,
+            frame_idx: 0,
+        };
+        db.append_trajectory_path(1, fixture("tiny_cuh2.con"))
+            .unwrap();
+        let frame = db.get_frame(key).unwrap();
+        let column = frame
+            .positions
+            .f64_rows3()
+            .expect("parsed positions are a float64 row-major column");
+        let block = db.positions_f64(key).unwrap();
+        assert_eq!(block, column);
+        assert_eq!(block.len(), frame.atom_data.len() * 3);
+        for i in 0..frame.atom_data.len() {
+            assert_eq!(block[3 * i], frame.x_at(i));
+            assert_eq!(block[3 * i + 1], frame.y_at(i));
+            assert_eq!(block[3 * i + 2], frame.z_at(i));
+        }
+
+        db.cook_frame(key).unwrap();
+        assert_eq!(db.positions_f64(key).unwrap(), block);
+
+        let mut projected = frame.clone();
+        let dtypes = readcon_core::storage_dtype::StorageDtypes {
+            positions: readcon_core::storage_dtype::ElementKind::Float32,
+            ..readcon_core::storage_dtype::StorageDtypes::default()
+        };
+        projected.project_storage_dtypes(&dtypes);
+        assert_eq!(
+            projected.positions.kind(),
+            readcon_core::storage_dtype::ElementKind::Float32
+        );
+        assert!(projected.positions.f64_rows3().is_none());
+        let gathered = positions_column_f64(&projected);
+        assert_eq!(gathered.len(), projected.atom_data.len() * 3);
+        for i in 0..projected.atom_data.len() {
+            assert_eq!(gathered[3 * i], projected.x_at(i));
+            assert_eq!(gathered[3 * i + 1], projected.y_at(i));
+            assert_eq!(gathered[3 * i + 2], projected.z_at(i));
+        }
     }
 
     #[test]

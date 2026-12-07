@@ -35,6 +35,13 @@ Missing or corrupt cooked falls back to parsing CON text. Authority APIs
 (=frame_hash=, =find_by_hash=, =get_frame_text=, =reindex=, shard join)
 never read =frames_soa=.
 
+=positions_f64= (Rust =ConCorpus::positions_f64=, Python
+=positions_f64=) also ignores =frames_soa=. It parses the CON text and
+returns every coordinate as contiguous row-major =f64= of length =3 * n=.
+A float64 row-major positions column is copied in one slice
+(=f64_rows3=). Any other column is read with =x_at= / =y_at= / =z_at=.
+Python returns a writable C-contiguous NumPy =(n, 3)= =float64= array.
+
 ** Language surfaces
 
 | Surface | Cook / delete / has-valid | Positions / forces / velocities |
