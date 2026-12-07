@@ -143,4 +143,4 @@ It matches =x_at= / =y_at= / =z_at= and does not read the cooked blob.
 =read_arrays(traj_id, frame_idx=None, index_min=None, index_max=None)=
 returns the fair-read columns as writable NumPy arrays. A current cooked
 blob supplies them without a CON parse. An older or missing blob parses
-the stored text.
+the stored text. =frame_index= is =uint64=.

@@ -46,7 +46,7 @@ Python returns a writable C-contiguous NumPy =(n, 3)= =float64= array.
 =read_materialized_span=, Python =read_arrays(traj_id, frame_idx=None,
 index_min=None, index_max=None)=) returns the fair-read columns:
 positions, forces or =None=, velocities, masses, atomic numbers,
-constraints, the 3×3 cell, energy, frame index, pbc, and symbol runs.
+constraints, the 3×3 cell, energy, frame index as a =u64=, pbc, and symbol runs.
 On a current cooked blob it does not parse CON. =index_min= /
 =index_max= are an inclusive span. =frame_idx= is the single-frame read.
 

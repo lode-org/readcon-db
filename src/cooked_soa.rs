@@ -23,7 +23,7 @@
 //! - forces (if bit0): `natoms * 3` f64 LE
 //! - velocities (if bit1): `natoms * 3` f64 LE
 //! - when bits 2–6 are all set: mass mode, constraint mode, 3×3 cell, energy,
-//!   frame index, pbc, and `(symbol, count)` runs
+//!   frame index (`u64`), pbc, and `(symbol, count)` runs
 //!
 //! A blob without bits 2–6 is the older numeric payload. Callers parse CON for
 //! the missing columns. Never used for xxHash dedup or secondary index rebuild.
@@ -249,7 +249,9 @@ pub(crate) struct MaterializedFrame {
     pub(crate) cell: [f64; 9],
     pub(crate) energy: f64,
     pub(crate) energy_set: bool,
-    pub(crate) frame_index: f64,
+    /// Stored frame index. Zero when `frame_index_set` is false.
+    /// An integer, so values past 2^53 stay exact.
+    pub(crate) frame_index: u64,
     pub(crate) frame_index_set: bool,
     pub(crate) pbc: [bool; 3],
     pub(crate) pbc_set: bool,
@@ -286,18 +288,20 @@ impl MaterializedFrame {
         };
         let mass_mode = *bytes.get(off)?;
         off += 1;
-        let masses = if mass_mode == 1 {
-            let mass = take_f64(bytes, &mut off, 1)?[0];
-            vec![mass; n]
-        } else {
-            take_f64(bytes, &mut off, n)?
+        let masses = match mass_mode {
+            1 => {
+                let mass = take_f64(bytes, &mut off, 1)?[0];
+                vec![mass; n]
+            }
+            0 => take_f64(bytes, &mut off, n)?,
+            _ => return None,
         };
         let constraint_mode = *bytes.get(off)?;
         off += 1;
-        let constraints = if constraint_mode == 0 {
-            vec![0u8; n.checked_mul(3)?]
-        } else {
-            take_bytes(bytes, &mut off, n.checked_mul(3)?)?
+        let constraints = match constraint_mode {
+            0 => vec![0u8; n.checked_mul(3)?],
+            1 => take_bytes(bytes, &mut off, n.checked_mul(3)?)?,
+            _ => return None,
         };
         let cell_v = take_f64(bytes, &mut off, 9)?;
         let mut cell = [0.0; 9];
@@ -305,7 +309,7 @@ impl MaterializedFrame {
         let energy = take_f64(bytes, &mut off, 1)?[0];
         let energy_set = *bytes.get(off)? != 0;
         off += 1;
-        let frame_index = take_f64(bytes, &mut off, 1)?[0];
+        let frame_index = take_u64(bytes, &mut off)?;
         let frame_index_set = *bytes.get(off)? != 0;
         off += 1;
         let pbc = [
@@ -315,25 +319,11 @@ impl MaterializedFrame {
         ];
         let pbc_set = *bytes.get(off + 3)? != 0;
         off += 4;
-        let nruns = take_u32(bytes, &mut off, 1)?[0] as usize;
-        let mut symbol_runs = Vec::with_capacity(nruns);
-        let mut numbers = Vec::with_capacity(n);
-        for _ in 0..nruns {
-            let count = take_u32(bytes, &mut off, 1)?[0];
-            if off + 2 > bytes.len() {
-                return None;
-            }
-            let len = u16::from_le_bytes(bytes[off..off + 2].try_into().ok()?) as usize;
-            off += 2;
-            let raw = bytes.get(off..off + len)?;
-            off += len;
-            let sym = String::from_utf8(raw.to_vec()).ok()?;
-            let z =
-                u32::try_from(readcon_core::helpers::symbol_to_atomic_number(&sym)).unwrap_or(0);
-            numbers.extend(std::iter::repeat_n(z, count as usize));
-            symbol_runs.push((sym, count));
+        let (symbol_runs, numbers) = read_symbol_runs(bytes, &mut off, n)?;
+        if off != bytes.len() {
+            return None;
         }
-        if numbers.len() != n {
+        if !numbers_match_runs(&symbol_runs, &numbers, n) {
             return None;
         }
         Some(Self {
@@ -394,12 +384,8 @@ fn append_extended(out: &mut Vec<u8>, frame: &ConFrame) -> Result<()> {
     let energy = frame.header.energy().unwrap_or(0.0);
     push_f64s(out, &[energy]);
     out.push(u8::from(frame.header.energy().is_some()));
-    let frame_index = frame
-        .header
-        .frame_index()
-        .map(|index| index as f64)
-        .unwrap_or(0.0);
-    push_f64s(out, &[frame_index]);
+    let frame_index = frame.header.frame_index().unwrap_or(0);
+    push_u64(out, frame_index);
     out.push(u8::from(frame.header.frame_index().is_some()));
     let pbc = frame.header.pbc().unwrap_or([false, false, false]);
     out.push(u8::from(pbc[0]));
@@ -438,32 +424,52 @@ fn masses_uniform(frame: &ConFrame) -> bool {
 }
 
 fn symbol_runs(frame: &ConFrame) -> Result<Vec<(&str, u32)>> {
-    let n = frame.atom_data.len();
-    let counts = &frame.header.natms_per_type;
-    let declared: usize = counts.iter().sum();
-    if !counts.is_empty() && declared == n && counts.iter().all(|count| *count > 0) {
-        let mut runs = Vec::with_capacity(counts.len());
-        let mut offset = 0usize;
-        for &count in counts {
-            let count_u = u32::try_from(count)
-                .map_err(|_| Error::Message("species count does not fit a cooked run".into()))?;
-            runs.push((frame.atom_data[offset].symbol.as_ref(), count_u));
-            offset += count;
-        }
+    if let Some(runs) = runs_matching_type_groups(frame) {
         return Ok(runs);
     }
+    Ok(runs_from_atoms(frame))
+}
+
+/// Type-group runs only when every atom in the group has that symbol.
+fn runs_matching_type_groups(frame: &ConFrame) -> Option<Vec<(&str, u32)>> {
+    let n = frame.atom_data.len();
+    let counts = &frame.header.natms_per_type;
+    if counts.is_empty() || counts.contains(&0) {
+        return None;
+    }
+    let declared: usize = counts.iter().sum();
+    if declared != n {
+        return None;
+    }
+    let mut runs = Vec::with_capacity(counts.len());
+    let mut offset = 0usize;
+    for &count in counts {
+        let count_u = u32::try_from(count).ok()?;
+        let end = offset.checked_add(count)?;
+        let group = frame.atom_data.get(offset..end)?;
+        let sym = group.first()?.symbol.as_ref();
+        if group.iter().any(|atom| atom.symbol.as_ref() != sym) {
+            return None;
+        }
+        runs.push((sym, count_u));
+        offset = end;
+    }
+    Some(runs)
+}
+
+fn runs_from_atoms(frame: &ConFrame) -> Vec<(&str, u32)> {
     let mut runs: Vec<(&str, u32)> = Vec::new();
     for atom in &frame.atom_data {
         let sym = atom.symbol.as_ref();
         if let Some(last) = runs.last_mut() {
             if last.0 == sym {
-                last.1 += 1;
+                last.1 = last.1.saturating_add(1);
                 continue;
             }
         }
         runs.push((sym, 1));
     }
-    Ok(runs)
+    runs
 }
 
 fn push_f64s(out: &mut Vec<u8>, xs: &[f64]) {
@@ -472,26 +478,125 @@ fn push_f64s(out: &mut Vec<u8>, xs: &[f64]) {
     }
 }
 
+fn push_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
 fn take_f64(bytes: &[u8], off: &mut usize, n: usize) -> Option<Vec<f64>> {
     let nbytes = n.checked_mul(8)?;
-    let raw = bytes.get(*off..*off + nbytes)?;
-    *off += nbytes;
+    let end = off.checked_add(nbytes)?;
+    if end > bytes.len() {
+        return None;
+    }
+    let raw = &bytes[*off..end];
+    *off = end;
     let mut out = Vec::with_capacity(n);
-    for chunk in raw.chunks_exact(8) {
-        out.push(f64::from_le_bytes(chunk.try_into().ok()?));
+    for chunk in raw.as_chunks::<8>().0 {
+        out.push(f64::from_le_bytes(*chunk));
     }
     Some(out)
 }
 
 fn take_u32(bytes: &[u8], off: &mut usize, n: usize) -> Option<Vec<u32>> {
     let nbytes = n.checked_mul(4)?;
-    let raw = bytes.get(*off..*off + nbytes)?;
-    *off += nbytes;
+    let end = off.checked_add(nbytes)?;
+    if end > bytes.len() {
+        return None;
+    }
+    let raw = &bytes[*off..end];
+    *off = end;
     let mut out = Vec::with_capacity(n);
-    for chunk in raw.chunks_exact(4) {
-        out.push(u32::from_le_bytes(chunk.try_into().ok()?));
+    for chunk in raw.as_chunks::<4>().0 {
+        out.push(u32::from_le_bytes(*chunk));
     }
     Some(out)
+}
+
+fn take_u64(bytes: &[u8], off: &mut usize) -> Option<u64> {
+    let end = off.checked_add(8)?;
+    if end > bytes.len() {
+        return None;
+    }
+    let raw: [u8; 8] = bytes[*off..end].try_into().ok()?;
+    *off = end;
+    Some(u64::from_le_bytes(raw))
+}
+
+type CookedSymbolRuns = Vec<(String, u32)>;
+
+/// Symbol runs and the atomic numbers they imply.
+///
+/// Counts and byte lengths are checked against `n` and the bytes still
+/// available before any per-atom buffer is grown.
+fn read_symbol_runs(
+    bytes: &[u8],
+    off: &mut usize,
+    n: usize,
+) -> Option<(CookedSymbolRuns, Vec<u32>)> {
+    let nruns = usize::try_from(take_u32(bytes, off, 1)?[0]).ok()?;
+    let rest = bytes.len().saturating_sub(*off);
+    // A run is a `u32` count, a `u16` length, and the symbol bytes.
+    if nruns > rest / 6 {
+        return None;
+    }
+    let mut symbol_runs = Vec::with_capacity(nruns);
+    let mut covered = 0usize;
+    for _ in 0..nruns {
+        let count = take_u32(bytes, off, 1)?[0];
+        let count_us = usize::try_from(count).ok()?;
+        if count_us == 0 {
+            return None;
+        }
+        let next = covered.checked_add(count_us)?;
+        if next > n {
+            return None;
+        }
+        if bytes.len().saturating_sub(*off) < 2 {
+            return None;
+        }
+        let len = u16::from_le_bytes(bytes[*off..*off + 2].try_into().ok()?) as usize;
+        *off += 2;
+        if len > bytes.len().saturating_sub(*off) {
+            return None;
+        }
+        let raw = bytes.get(*off..*off + len)?;
+        *off += len;
+        let sym = String::from_utf8(raw.to_vec()).ok()?;
+        symbol_runs.push((sym, count));
+        covered = next;
+    }
+    if covered != n {
+        return None;
+    }
+    let mut numbers = Vec::with_capacity(n);
+    for (sym, count) in &symbol_runs {
+        let z = atomic_number(sym);
+        numbers.extend(std::iter::repeat_n(z, *count as usize));
+    }
+    Some((symbol_runs, numbers))
+}
+
+fn atomic_number(sym: &str) -> u32 {
+    u32::try_from(readcon_core::helpers::symbol_to_atomic_number(sym)).unwrap_or(0)
+}
+
+fn numbers_match_runs(runs: &[(String, u32)], numbers: &[u32], n: usize) -> bool {
+    if numbers.len() != n {
+        return false;
+    }
+    let mut idx = 0usize;
+    for (sym, count) in runs {
+        let z = atomic_number(sym);
+        let count_us = *count as usize;
+        if idx + count_us > numbers.len() {
+            return false;
+        }
+        if numbers[idx..idx + count_us].iter().any(|got| *got != z) {
+            return false;
+        }
+        idx += count_us;
+    }
+    idx == n
 }
 
 fn take_bytes(bytes: &[u8], off: &mut usize, n: usize) -> Option<Vec<u8>> {
@@ -675,6 +780,90 @@ mod tests {
         assert_eq!(numeric.positions, cooked.positions);
         assert!(numeric.forces.is_some());
         assert!(numeric.velocities.is_some());
+    }
+
+    fn species_tail(blob: &[u8]) -> usize {
+        let needle = {
+            let mut n = Vec::new();
+            n.extend_from_slice(&2u32.to_le_bytes());
+            n.extend_from_slice(&2u32.to_le_bytes());
+            n.extend_from_slice(&2u16.to_le_bytes());
+            n.extend_from_slice(b"Cu");
+            n
+        };
+        blob.windows(needle.len())
+            .rposition(|window| window == needle.as_slice())
+            .expect("Cu run")
+    }
+
+    #[test]
+    fn shortened_symbol_run_is_rejected() {
+        let text = fixture("tiny_cuh2.con");
+        let fr = ConFrameIterator::new(&text).next().unwrap().unwrap();
+        let mut bytes = CookedSoa::encode_frame(&fr).unwrap();
+        let good = MaterializedFrame::from_blob(&bytes).unwrap();
+        assert_eq!(
+            good.symbol_runs,
+            vec![("Cu".to_string(), 2), ("H".to_string(), 2)]
+        );
+        assert_eq!(good.numbers, vec![29, 29, 1, 1]);
+        let at = species_tail(&bytes);
+        bytes[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+        bytes[at + 4..at + 8].copy_from_slice(&4u32.to_le_bytes());
+        assert!(MaterializedFrame::from_blob(&bytes).is_none());
+    }
+
+    #[test]
+    fn trailing_garbage_and_huge_run_count_are_rejected() {
+        let text = fixture("tiny_cuh2.con");
+        let fr = ConFrameIterator::new(&text).next().unwrap().unwrap();
+        let bytes = CookedSoa::encode_frame(&fr).unwrap();
+        let mut garbage = bytes.clone();
+        garbage.push(0xab);
+        assert!(MaterializedFrame::from_blob(&garbage).is_none());
+        let at = species_tail(&bytes);
+        let mut huge = bytes;
+        huge[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(MaterializedFrame::from_blob(&huge).is_none());
+    }
+
+    #[test]
+    fn frame_index_past_f64_mantissa_is_exact() {
+        let text = fixture("tiny_cuh2.con");
+        let mut fr = ConFrameIterator::new(&text).next().unwrap().unwrap();
+        let big = (1u64 << 53) + 3;
+        assert_ne!(big as f64 as u64, big);
+        fr.header.set_frame_index(big);
+        let bytes = CookedSoa::encode_frame(&fr).unwrap();
+        let full = MaterializedFrame::from_blob(&bytes).unwrap();
+        assert!(full.frame_index_set);
+        assert_eq!(full.frame_index, big);
+    }
+
+    #[test]
+    fn symbol_runs_follow_atoms_when_type_groups_disagree() {
+        let text = fixture("tiny_cuh2.con");
+        let mut fr = ConFrameIterator::new(&text).next().unwrap().unwrap();
+        assert!(fr.header.natms_per_type.len() >= 2);
+        fr.atom_data[1].symbol = std::sync::Arc::<str>::from("H");
+        let bytes = CookedSoa::encode_frame(&fr).unwrap();
+        let full = MaterializedFrame::from_blob(&bytes).unwrap();
+        let mut symbols = Vec::new();
+        for (sym, count) in &full.symbol_runs {
+            for _ in 0..*count {
+                symbols.push(sym.clone());
+            }
+        }
+        let expect: Vec<String> = fr
+            .atom_data
+            .iter()
+            .map(|atom| atom.symbol.to_string())
+            .collect();
+        assert_eq!(symbols, expect);
+        assert_ne!(
+            full.symbol_runs,
+            vec![("Cu".to_string(), 2), ("H".to_string(), 2)]
+        );
     }
 
     #[test]

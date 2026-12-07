@@ -345,7 +345,8 @@ pub struct MaterializedRead {
     /// Whether that frame stored an energy.
     pub energy_set: Vec<bool>,
     /// One frame index per frame. Zero when that frame stored none.
-    pub frame_index: Vec<f64>,
+    /// An integer, so a value past 2^53 is exact.
+    pub frame_index: Vec<u64>,
     /// Whether that frame stored a frame index.
     pub frame_index_set: Vec<bool>,
     /// Periodic flags, three per frame.
@@ -4648,6 +4649,170 @@ mod tests {
         assert_eq!(from_blob.masses, kept.masses);
         assert_eq!(from_blob.numbers, kept.numbers);
         assert_eq!(from_blob.constraints, kept.constraints);
+    }
+
+    fn put_cooked(db: &ConCorpus, key: FrameKey, bytes: &[u8]) {
+        let _gate = db.write_guard();
+        let mut wtxn = db.env.write_txn().unwrap();
+        let fk_b = key.to_bytes();
+        db.frames_soa.put(&mut wtxn, &fk_b[..], bytes).unwrap();
+        wtxn.commit().unwrap();
+    }
+
+    fn same_columns(got: &MaterializedRead, expect: &MaterializedRead) {
+        assert_eq!(got.positions, expect.positions);
+        assert_eq!(got.forces, expect.forces);
+        assert_eq!(got.forces_set, expect.forces_set);
+        assert_eq!(got.velocities, expect.velocities);
+        assert_eq!(got.velocities_set, expect.velocities_set);
+        assert_eq!(got.masses, expect.masses);
+        assert_eq!(got.numbers, expect.numbers);
+        assert_eq!(got.constraints, expect.constraints);
+        assert_eq!(got.cells, expect.cells);
+        assert_eq!(got.energy, expect.energy);
+        assert_eq!(got.energy_set, expect.energy_set);
+        assert_eq!(got.frame_index, expect.frame_index);
+        assert_eq!(got.frame_index_set, expect.frame_index_set);
+        assert_eq!(got.pbc, expect.pbc);
+        assert_eq!(got.pbc_set, expect.pbc_set);
+        assert_eq!(got.symbol_runs, expect.symbol_runs);
+    }
+
+    fn blob_is_consistent(frame: &crate::cooked_soa::MaterializedFrame) {
+        let n = frame.n_atoms as usize;
+        assert_eq!(frame.positions.len(), n * 3);
+        assert_eq!(frame.masses.len(), n);
+        assert_eq!(frame.numbers.len(), n);
+        assert_eq!(frame.constraints.len(), n * 3);
+        assert!(frame.forces.is_empty() || frame.forces.len() == n * 3);
+        assert_eq!(frame.velocities.len(), n * 3);
+        let mut covered = 0usize;
+        for (sym, count) in &frame.symbol_runs {
+            assert!(*count > 0);
+            let z = u32::try_from(readcon_core::helpers::symbol_to_atomic_number(sym)).unwrap_or(0);
+            let count_us = *count as usize;
+            assert!(covered + count_us <= frame.numbers.len());
+            assert!(frame.numbers[covered..covered + count_us]
+                .iter()
+                .all(|got| *got == z));
+            covered += count_us;
+        }
+        assert_eq!(covered, n);
+    }
+
+    fn assert_served_or_parsed(
+        db: &ConCorpus,
+        key: FrameKey,
+        bytes: &[u8],
+        parsed: &MaterializedRead,
+    ) {
+        put_cooked(db, key, bytes);
+        let got = db
+            .read_materialized(key.traj_id, Some(key.frame_idx))
+            .expect("mutated cooked blob still reads");
+        match crate::cooked_soa::MaterializedFrame::from_blob(bytes) {
+            None => same_columns(&got, parsed),
+            Some(frame) => {
+                blob_is_consistent(&frame);
+                assert_eq!(got.positions, frame.positions);
+                assert_eq!(got.symbol_runs, vec![frame.symbol_runs.clone()]);
+                assert_eq!(got.numbers, frame.numbers);
+                assert_eq!(got.masses, frame.masses);
+                assert_eq!(got.constraints, frame.constraints);
+                assert_eq!(got.cells, frame.cell.to_vec());
+                assert_eq!(got.frame_index, vec![frame.frame_index]);
+            }
+        }
+    }
+
+    fn species_tail(blob: &[u8]) -> usize {
+        let mut needle = Vec::new();
+        needle.extend_from_slice(&2u32.to_le_bytes());
+        needle.extend_from_slice(&2u32.to_le_bytes());
+        needle.extend_from_slice(&2u16.to_le_bytes());
+        needle.extend_from_slice(b"Cu");
+        blob.windows(needle.len())
+            .rposition(|window| window == needle.as_slice())
+            .expect("Cu run")
+    }
+
+    #[test]
+    fn inconsistent_cooked_blob_falls_back_to_stored_con() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let key = FrameKey {
+            traj_id: 1,
+            frame_idx: 0,
+        };
+        db.append_trajectory_path(1, fixture("tiny_cuh2.con"))
+            .unwrap();
+        let parsed = db.read_materialized(1, Some(0)).unwrap();
+        db.cook_frame(key).unwrap();
+        let blob = db.get_cooked_soa_bytes(key).unwrap().unwrap();
+        let at = species_tail(&blob);
+
+        let mut shortened = blob.clone();
+        shortened[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+        shortened[at + 4..at + 8].copy_from_slice(&4u32.to_le_bytes());
+        assert!(crate::cooked_soa::MaterializedFrame::from_blob(&shortened).is_none());
+        assert_served_or_parsed(&db, key, &shortened, &parsed);
+        let got = db.read_materialized(1, Some(0)).unwrap();
+        assert_eq!(got.numbers, vec![29, 29, 1, 1]);
+        assert_eq!(
+            got.symbol_runs,
+            vec![vec![("Cu".to_string(), 2), ("H".to_string(), 2)]]
+        );
+
+        let mut garbage = blob.clone();
+        garbage.push(0xab);
+        assert!(crate::cooked_soa::MaterializedFrame::from_blob(&garbage).is_none());
+        assert_served_or_parsed(&db, key, &garbage, &parsed);
+
+        let mut huge = blob.clone();
+        huge[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(crate::cooked_soa::MaterializedFrame::from_blob(&huge).is_none());
+        assert_served_or_parsed(&db, key, &huge, &parsed);
+
+        for len in 0..blob.len() {
+            assert!(crate::cooked_soa::MaterializedFrame::from_blob(&blob[..len]).is_none());
+            assert_served_or_parsed(&db, key, &blob[..len], &parsed);
+        }
+        for index in 0..blob.len() {
+            for delta in [1u8, 0xff] {
+                let mut edited = blob.clone();
+                edited[index] = edited[index].wrapping_add(delta);
+                assert_served_or_parsed(&db, key, &edited, &parsed);
+            }
+        }
+    }
+
+    #[test]
+    fn frame_index_above_f64_mantissa_agrees_on_both_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let text = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
+        let mut fr = readcon_core::iterators::ConFrameIterator::new(&text)
+            .next()
+            .unwrap()
+            .unwrap();
+        let big = (1u64 << 53) + 3;
+        assert_ne!(big as f64 as u64, big);
+        fr.header.set_frame_index(big);
+        db.append_trajectory_frames(1, std::slice::from_ref(&fr), "mem")
+            .unwrap();
+        let key = FrameKey {
+            traj_id: 1,
+            frame_idx: 0,
+        };
+        assert_eq!(db.get_frame(key).unwrap().header.frame_index(), Some(big));
+        let parsed = db.read_materialized(1, Some(0)).unwrap();
+        assert_eq!(parsed.frame_index, vec![big]);
+        assert_eq!(parsed.frame_index_set, vec![true]);
+        db.cook_frame(key).unwrap();
+        let cooked = db.read_materialized(1, Some(0)).unwrap();
+        assert_eq!(cooked.frame_index, vec![big]);
+        assert_eq!(cooked.frame_index_set, vec![true]);
+        assert_eq!(cooked.positions, parsed.positions);
     }
 
     #[test]

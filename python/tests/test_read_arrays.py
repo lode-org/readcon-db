@@ -59,3 +59,6 @@ def test_read_arrays_matches_get_frame_cooked_and_uncooked(tmp_path):
     assert bool(cooked_moving["velocities_set"]) is True
     assert bool(cooked_moving["energy_set"][0]) is True
     assert float(cooked_moving["energy"][0]) == -42.5
+    index = np.asarray(cooked_moving["frame_index"])
+    assert index.dtype == np.uint64
+    assert int(index[0]) == 0

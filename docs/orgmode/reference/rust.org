@@ -117,5 +117,5 @@ slice. Any other column is read with =x_at= / =y_at= / =z_at=. The
 cooked blob is not read. =get_positions= still prefers that blob.
 =ConCorpus::read_materialized= and =read_materialized_span= return
 =MaterializedRead=. A current cooked blob supplies positions, forces,
-velocities, masses, numbers, constraints, the cell, and symbol runs
-without a CON parse.
+velocities, masses, numbers, constraints, the cell, symbol runs, and
+the frame index as a =u64= without a CON parse.

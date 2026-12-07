@@ -815,8 +815,9 @@ impl PyConCorpus {
     /// One trajectory, or one frame, as NumPy arrays copied from RCSO.
     ///
     /// `positions`, `velocities`, `masses`, `numbers`, `constraints`, and
-    /// `cell` are always filled. Forces are an array or `None`. The CON
-    /// text is not parsed when the cooked blob carries the extended blocks.
+    /// `cell` are always filled. Forces are an array or `None`.
+    /// `frame_index` is `uint64`. The CON text is not parsed when the cooked
+    /// blob carries the extended blocks.
     /// `index_min` and `index_max` are an inclusive frame-index span.
     /// `frame_idx` remains the single-frame read. `positions_f64` is the
     /// parsed-text coordinate column and does not read this blob.
@@ -912,7 +913,7 @@ impl PyConCorpus {
         )?;
         out.set_item(
             "frame_index",
-            column_array(py, &block.frame_index, "float64", &[n_frames])?,
+            column_array(py, &block.frame_index, "uint64", &[n_frames])?,
         )?;
         out.set_item(
             "frame_index_set",
