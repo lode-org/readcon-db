@@ -240,13 +240,13 @@ fn read_vec3_block(bytes: &[u8], n: usize) -> Result<Vec<[f64; 3]>> {
     let mut i = 0;
     for _ in 0..n {
         let mut row = [0.0f64; 3];
-        for c in 0..3 {
+        for slot in &mut row {
             let start = i;
             let end = start + 8;
             if end > bytes.len() {
                 return Err(Error::Message("cooked SoA short block".into()));
             }
-            row[c] = f64::from_le_bytes(bytes[start..end].try_into().unwrap());
+            *slot = f64::from_le_bytes(bytes[start..end].try_into().unwrap());
             i = end;
         }
         out.push(row);
