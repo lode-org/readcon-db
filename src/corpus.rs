@@ -315,6 +315,57 @@ fn positions_column_f64(frame: &ConFrame) -> Vec<f64> {
     out
 }
 
+/// Arrays for one trajectory, each frame concatenated in index order.
+#[derive(Clone, Debug, Default)]
+pub struct MaterializedRead {
+    /// Frame count.
+    pub n_frames: u32,
+    /// Atoms in every frame. Zero when the read is empty.
+    pub n_atoms: u32,
+    /// Row-major coordinates, `n_frames * n_atoms * 3`.
+    pub positions: Vec<f64>,
+    /// Row-major forces. Empty when [`Self::forces_set`] is false.
+    pub forces: Vec<f64>,
+    /// True when every frame stored forces.
+    pub forces_set: bool,
+    /// Row-major velocities. Zeros where a frame stored none.
+    pub velocities: Vec<f64>,
+    /// True when every frame stored velocities.
+    pub velocities_set: bool,
+    /// Per-atom masses, `n_frames * n_atoms`.
+    pub masses: Vec<f64>,
+    /// Atomic numbers, `n_frames * n_atoms`.
+    pub numbers: Vec<u32>,
+    /// Fixed mask, `n_frames * n_atoms * 3` bytes. 1 marks a fixed axis.
+    pub constraints: Vec<u8>,
+    /// Row-major 3×3 cells, `n_frames * 9`.
+    pub cells: Vec<f64>,
+    /// One energy per frame. Zero when that frame stored none.
+    pub energy: Vec<f64>,
+    /// Whether that frame stored an energy.
+    pub energy_set: Vec<bool>,
+    /// One frame index per frame. Zero when that frame stored none.
+    pub frame_index: Vec<f64>,
+    /// Whether that frame stored a frame index.
+    pub frame_index_set: Vec<bool>,
+    /// Periodic flags, three per frame.
+    pub pbc: Vec<bool>,
+    /// Whether that frame stored a `pbc` key.
+    pub pbc_set: Vec<bool>,
+    /// Symbol runs, one list per frame, in file order.
+    pub symbol_runs: Vec<Vec<(String, u32)>>,
+}
+
+fn materialized_from_text(text: &str) -> Result<crate::cooked_soa::MaterializedFrame> {
+    let frame = ConFrameIterator::new(text)
+        .next()
+        .ok_or_else(|| Error::Parse("stored frame is empty".into()))?
+        .map_err(|e| Error::Parse(e.to_string()))?;
+    let blob = crate::cooked_soa::CookedSoa::encode_frame(&frame)?;
+    crate::cooked_soa::MaterializedFrame::from_blob(&blob)
+        .ok_or_else(|| Error::Message("cooked frame is missing its arrays".into()))
+}
+
 impl ConCorpus {
     /// Create or open a corpus at `path` with the default map size.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -2092,8 +2143,125 @@ impl ConCorpus {
         Ok(positions_column_f64(&frame))
     }
 
+    /// Positions, velocities, masses, atomic numbers, constraints, and the cell.
+    ///
+    /// A current RCSO blob is copied out of `frames_soa`. The CON text is
+    /// parsed only when that blob is missing or does not carry the extended
+    /// blocks. `frame` selects one frame; `None` reads the trajectory in
+    /// index order.
+    pub fn read_materialized(
+        &self,
+        traj_id: TrajId,
+        frame: Option<u32>,
+    ) -> Result<MaterializedRead> {
+        self.read_materialized_span(traj_id, frame, None)
+    }
+
+    /// Frames with indexes `start..=end`, in index order, as one materialized read.
+    ///
+    /// `frame` is the single-frame read and ignores `span`.
+    pub fn read_materialized_span(
+        &self,
+        traj_id: TrajId,
+        frame: Option<u32>,
+        span: Option<(u32, u32)>,
+    ) -> Result<MaterializedRead> {
+        let rtxn = self.read_txn()?;
+        let keys = self.materialized_keys(&rtxn, traj_id, frame, span)?;
+        let mut out = MaterializedRead::default();
+        let mut n_atoms: Option<u32> = None;
+        let mut forces_set = true;
+        let mut velocities_set = true;
+        for key in &keys {
+            let fk_b = key.to_bytes();
+            let cooked = self
+                .frames_soa
+                .get(&rtxn, &fk_b[..])?
+                .and_then(crate::cooked_soa::MaterializedFrame::from_blob);
+            let cooked = match cooked {
+                Some(frame) => frame,
+                None => {
+                    let text = self.get_frame_text_txn(&rtxn, *key)?;
+                    materialized_from_text(&text)?
+                }
+            };
+            match n_atoms {
+                None => n_atoms = Some(cooked.n_atoms),
+                Some(prev) if prev == cooked.n_atoms => {}
+                Some(prev) => {
+                    return Err(Error::Message(format!(
+                        "trajectory {traj_id} mixes {prev} and {} atoms",
+                        cooked.n_atoms
+                    )));
+                }
+            }
+            if cooked.forces.is_empty() {
+                forces_set = false;
+            }
+            if !cooked.velocities_set {
+                velocities_set = false;
+            }
+            out.positions.extend_from_slice(&cooked.positions);
+            out.forces.extend_from_slice(&cooked.forces);
+            out.velocities.extend_from_slice(&cooked.velocities);
+            out.masses.extend_from_slice(&cooked.masses);
+            out.numbers.extend_from_slice(&cooked.numbers);
+            out.constraints.extend_from_slice(&cooked.constraints);
+            out.cells.extend_from_slice(&cooked.cell);
+            out.energy.push(cooked.energy);
+            out.energy_set.push(cooked.energy_set);
+            out.frame_index.push(cooked.frame_index);
+            out.frame_index_set.push(cooked.frame_index_set);
+            out.pbc.extend_from_slice(&cooked.pbc);
+            out.pbc_set.push(cooked.pbc_set);
+            out.symbol_runs.push(cooked.symbol_runs);
+        }
+        if !forces_set {
+            out.forces.clear();
+        }
+        out.n_frames = keys.len() as u32;
+        out.n_atoms = n_atoms.unwrap_or(0);
+        out.forces_set = forces_set && out.n_frames > 0;
+        out.velocities_set = velocities_set && out.n_frames > 0;
+        Ok(out)
+    }
+
+    fn materialized_keys(
+        &self,
+        rtxn: &heed::RoTxn<'_>,
+        traj_id: TrajId,
+        frame: Option<u32>,
+        span: Option<(u32, u32)>,
+    ) -> Result<Vec<FrameKey>> {
+        if let Some(frame_idx) = frame {
+            return Ok(vec![FrameKey { traj_id, frame_idx }]);
+        }
+        let prefix = traj_id.to_be_bytes();
+        let mut keys = Vec::new();
+        {
+            let mut iter = self.frames.prefix_iter(rtxn, &prefix[..])?;
+            for item in iter.by_ref() {
+                let (k, _) = item?;
+                let Some(fk) = FrameKey::from_bytes(k) else {
+                    continue;
+                };
+                if fk.traj_id != traj_id {
+                    continue;
+                }
+                if let Some((lo, hi)) = span {
+                    if fk.frame_idx < lo || fk.frame_idx > hi {
+                        continue;
+                    }
+                }
+                keys.push(fk);
+            }
+        }
+        keys.sort_unstable();
+        Ok(keys)
+    }
+
     /// Prefer valid cooked SoA (**no CON parse** on hit); otherwise parse CON text in `frames`.
-    /// RCSO is not fully equivalent to CON (no symbols/metadata/exact bytes)—do not omit `frames`.
+    /// Exact CON bytes and JSON metadata stay in `frames`. Do not omit that tier.
     pub fn get_positions(&self, key: FrameKey) -> Result<Vec<[f64; 3]>> {
         // Fast path: frames_soa only.
         if let Some(c) = self.get_cooked_soa(key)? {
@@ -4359,6 +4527,127 @@ mod tests {
             assert_eq!(gathered[3 * i + 1], projected.y_at(i));
             assert_eq!(gathered[3 * i + 2], projected.z_at(i));
         }
+    }
+
+    fn assert_materialized_matches_frame(got: &MaterializedRead, frame: &ConFrame) {
+        assert_eq!(got.n_frames, 1);
+        assert_eq!(got.n_atoms as usize, frame.atom_data.len());
+        assert_eq!(got.positions.len(), frame.atom_data.len() * 3);
+        for i in 0..frame.atom_data.len() {
+            let xyz = frame.xyz_at(i);
+            assert_eq!(got.positions[3 * i], xyz[0]);
+            assert_eq!(got.positions[3 * i + 1], xyz[1]);
+            assert_eq!(got.positions[3 * i + 2], xyz[2]);
+            assert_eq!(got.positions[3 * i], frame.x_at(i));
+            assert_eq!(got.positions[3 * i + 1], frame.y_at(i));
+            assert_eq!(got.positions[3 * i + 2], frame.z_at(i));
+        }
+        let mut symbols = Vec::new();
+        for (sym, count) in &got.symbol_runs[0] {
+            for _ in 0..*count {
+                symbols.push(sym.clone());
+            }
+        }
+        assert_eq!(symbols.len(), frame.atom_data.len());
+        for (i, atom) in frame.atom_data.iter().enumerate() {
+            assert_eq!(symbols[i], atom.symbol.as_ref());
+        }
+        let cell = frame.header.cell_matrix();
+        assert_eq!(got.cells.len(), 9);
+        for (row, line) in cell.iter().enumerate() {
+            for (col, value) in line.iter().enumerate() {
+                assert_eq!(got.cells[row * 3 + col], *value);
+            }
+        }
+        assert_eq!(got.cells[0], frame.header.boxl[0]);
+        assert_eq!(got.cells[4], frame.header.boxl[1]);
+        assert_eq!(got.cells[8], frame.header.boxl[2]);
+    }
+
+    #[test]
+    fn read_arrays_matches_get_frame_cooked_and_uncooked() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let plain = FrameKey {
+            traj_id: 1,
+            frame_idx: 0,
+        };
+        let moving = FrameKey {
+            traj_id: 2,
+            frame_idx: 0,
+        };
+        db.append_trajectory_path(1, fixture("tiny_cuh2.con"))
+            .unwrap();
+        db.append_trajectory_path(2, fixture("tiny_cuh2_vel_forces.con"))
+            .unwrap();
+
+        assert!(db.get_cooked_soa_bytes(plain).unwrap().is_none());
+        let plain_frame = db.get_frame(plain).unwrap();
+        let uncooked = db.read_materialized(1, Some(0)).unwrap();
+        assert_materialized_matches_frame(&uncooked, &plain_frame);
+        assert!(!uncooked.forces_set);
+        assert!(!uncooked.velocities_set);
+        let whole = db.read_materialized(1, None).unwrap();
+        assert_eq!(whole.positions, uncooked.positions);
+        assert_eq!(whole.symbol_runs, uncooked.symbol_runs);
+        assert_eq!(whole.cells, uncooked.cells);
+        let spanned = db.read_materialized_span(1, None, Some((0, 0))).unwrap();
+        assert_eq!(spanned.positions, uncooked.positions);
+
+        db.cook_frame(plain).unwrap();
+        db.cook_frame(moving).unwrap();
+        let plain_blob = db.get_cooked_soa_bytes(plain).unwrap().unwrap();
+        assert!(crate::cooked_soa::MaterializedFrame::from_blob(&plain_blob).is_some());
+        let cooked = db.read_materialized(1, Some(0)).unwrap();
+        assert_materialized_matches_frame(&cooked, &plain_frame);
+        assert_eq!(cooked.positions, uncooked.positions);
+        assert_eq!(cooked.symbol_runs, uncooked.symbol_runs);
+        assert_eq!(cooked.cells, uncooked.cells);
+
+        let moving_frame = db.get_frame(moving).unwrap();
+        let moving_read = db.read_materialized(2, Some(0)).unwrap();
+        assert_materialized_matches_frame(&moving_read, &moving_frame);
+        assert!(moving_read.forces_set);
+        assert!(moving_read.velocities_set);
+        assert_eq!(
+            moving_read.energy,
+            vec![moving_frame.header.energy().unwrap()]
+        );
+        assert_eq!(moving_read.energy_set, vec![true]);
+
+        let legacy = crate::cooked_soa::numeric_only_blob(&plain_blob).unwrap();
+        assert!(crate::cooked_soa::MaterializedFrame::from_blob(&legacy).is_none());
+        {
+            let _gate = db.write_guard();
+            let mut wtxn = db.env.write_txn().unwrap();
+            let fk_b = plain.to_bytes();
+            db.frames_soa
+                .put(&mut wtxn, &fk_b[..], &legacy[..])
+                .unwrap();
+            wtxn.commit().unwrap();
+        }
+        let fallback = db.read_materialized(1, Some(0)).unwrap();
+        assert_materialized_matches_frame(&fallback, &plain_frame);
+
+        db.cook_frame(plain).unwrap();
+        let kept = db.read_materialized(1, Some(0)).unwrap();
+        {
+            let _gate = db.write_guard();
+            let mut wtxn = db.env.write_txn().unwrap();
+            let fk_b = plain.to_bytes();
+            db.frames
+                .put(&mut wtxn, &fk_b[..], b"not a con frame")
+                .unwrap();
+            wtxn.commit().unwrap();
+        }
+        assert!(db.get_frame(plain).is_err());
+        let from_blob = db.read_materialized(1, Some(0)).unwrap();
+        assert_eq!(from_blob.positions, kept.positions);
+        assert_eq!(from_blob.symbol_runs, kept.symbol_runs);
+        assert_eq!(from_blob.cells, kept.cells);
+        assert_eq!(from_blob.masses, kept.masses);
+        assert_eq!(from_blob.numbers, kept.numbers);
+        assert_eq!(from_blob.constraints, kept.constraints);
     }
 
     #[test]

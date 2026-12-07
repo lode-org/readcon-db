@@ -131,13 +131,13 @@ Single trusted user on local disk for v1. No network protocol in v1.
 :END:
 Shipped: frames, traj_meta, composition/energy/fmax/flags/natoms/symbol/hash indexes, =Select=, reindex, append frames, CLI/Python/C campaign select. ## Optional cooked SoA tier (=frames_soa=)
 
-*Shipped (derived, non-authoritative):* RCSO is not authority. Each =FrameKey= may have a binary payload in LMDB DB =frames_soa= (magic =RCSO=, v1 LE POD header + f64 N×3 positions and optional forces/velocities). Encode/decode: =cooked_soa::CookedSoa= from a parsed =ConFrame=.
+*Shipped (derived, non-authoritative):* RCSO is not authority. Each =FrameKey= may have a binary payload in LMDB DB =frames_soa= (magic =RCSO=, v1 LE POD header + f64 N×3 positions, optional forces/velocities, and on a current cook masses, constraints, the 3×3 cell, and symbol runs). Encode/decode: =cooked_soa::CookedSoa= from a parsed =ConFrame=. =CookedSoa::decode= still returns only the numeric columns.
 
 *** Why we still carry CON text (not a “fully equivalent blob”)
 :PROPERTIES:
 :CUSTOM_ID: why-we-still-carry-con-text-not-a-fully-equivalent-blob
 :END:
-RCSO is *not* a complete stand-in for a CON frame: it omits element symbols, masses, cell/angles, constraint bits, JSON metadata, section structure, and *exact UTF-8 bytes*. Those are required for xxHash3 content addressing, composition/symbol indexes, CON export, and join/split fidelity. The tier's purpose is to *avoid CON parse on numeric extract* (=get_positions= / =get_forces= / =get_velocities=) when a valid cooked blob exists---not to drop =frames= storage. Deleting CON text while keeping RCSO is unsupported and fails =get_frame_text= / hash; keeping CON and deleting RCSO always works.
+RCSO is *not* a complete stand-in for a CON frame. A current cook copies masses, constraint bits, the cell, and symbol runs so =read_materialized= can skip the parse. JSON metadata, section structure, and the *exact UTF-8 bytes* stay in =frames=. Those are required for xxHash3 content addressing, composition/symbol indexes, CON export, and join/split fidelity. The tier's purpose is to *avoid CON parse on numeric extract* (=get_positions= / =get_forces= / =get_velocities= / =read_materialized=) when a valid cooked blob exists---not to drop =frames= storage. An older blob without the extended flag bits still decodes as positions and optional forces or velocities, and =read_materialized= parses CON. Deleting CON text while keeping RCSO is unsupported and fails =get_frame_text= / hash; keeping CON and deleting RCSO always works.
 
 | Rule            | Behavior                                                                                               |
 |-----------------+--------------------------------------------------------------------------------------------------------|
@@ -145,7 +145,7 @@ RCSO is *not* a complete stand-in for a CON frame: it omits element symbols, mas
 | Opt-in          | Default ingest does *not* cook; =cook_frame= / =recook_all= / =append_trajectory_path_cook(..., true)= |
 | Hot path        | Numeric getters prefer valid cooked (*no CON parse* on hit); corrupt/missing → parse CON               |
 | Discard         | =delete_cooked_soa=; reindex and select unaffected; CON text and hash unchanged                        |
-| Non-equivalence | Symbols/metadata/exact bytes live only in CON; RCSO cannot substitute for missing =frames=             |
+| Non-equivalence | JSON metadata and exact bytes live only in CON; a copied symbol run cannot substitute for missing =frames= |
 | DLPack          | Still *ephemeral* in-process views on =ConFrame=---not an LMDB value format                            |
 
 Roadmap (unchanged): parallel chunked reindex; optional multi-dtype SoA matrix.

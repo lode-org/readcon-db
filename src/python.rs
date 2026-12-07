@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pyo3::buffer::PyBuffer;
+use pyo3::buffer::{Element, PyBuffer};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList};
+use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
 use readcon_core::iterators::ConFrameIterator;
 use readcon_core::types::ConFrame;
 use readcon_core::writer::FloatFormat;
@@ -812,6 +812,130 @@ impl PyConCorpus {
         Ok(arr.unbind())
     }
 
+    /// One trajectory, or one frame, as NumPy arrays copied from RCSO.
+    ///
+    /// `positions`, `velocities`, `masses`, `numbers`, `constraints`, and
+    /// `cell` are always filled. Forces are an array or `None`. The CON
+    /// text is not parsed when the cooked blob carries the extended blocks.
+    /// `index_min` and `index_max` are an inclusive frame-index span.
+    /// `frame_idx` remains the single-frame read. `positions_f64` is the
+    /// parsed-text coordinate column and does not read this blob.
+    #[pyo3(signature = (traj_id, frame_idx=None, index_min=None, index_max=None))]
+    fn read_arrays(
+        &self,
+        py: Python<'_>,
+        traj_id: u64,
+        frame_idx: Option<u32>,
+        index_min: Option<u32>,
+        index_max: Option<u32>,
+    ) -> PyResult<Py<PyDict>> {
+        if frame_idx.is_some() && (index_min.is_some() || index_max.is_some()) {
+            return Err(PyRuntimeError::new_err(
+                "frame_idx and index_min/index_max are different reads",
+            ));
+        }
+        let mut block = py
+            .detach(|| {
+                let result = if let Some(frame_idx) = frame_idx {
+                    self.inner.read_materialized(traj_id, Some(frame_idx))
+                } else if index_min.is_some() || index_max.is_some() {
+                    self.inner.read_materialized_span(
+                        traj_id,
+                        None,
+                        Some((index_min.unwrap_or(0), index_max.unwrap_or(u32::MAX))),
+                    )
+                } else {
+                    self.inner.read_materialized(traj_id, None)
+                };
+                result.map_err(|e| e.to_string())
+            })
+            .map_err(PyRuntimeError::new_err)?;
+        let n_frames = block.n_frames as usize;
+        let n_atoms = block.n_atoms as usize;
+        let velocities_set = block.velocities_set;
+        let forces_set = block.forces_set;
+        let out = PyDict::new(py);
+        out.set_item("n_frames", block.n_frames)?;
+        out.set_item("n_atoms", n_atoms)?;
+        let positions = std::mem::take(&mut block.positions);
+        out.set_item(
+            "positions",
+            column_array(py, &positions, "float64", &[n_frames, n_atoms, 3])?,
+        )?;
+        drop(positions);
+        let forces = std::mem::take(&mut block.forces);
+        if forces_set {
+            out.set_item(
+                "forces",
+                column_array(py, &forces, "float64", &[n_frames, n_atoms, 3])?,
+            )?;
+        } else {
+            out.set_item("forces", py.None())?;
+        }
+        drop(forces);
+        let velocities = std::mem::take(&mut block.velocities);
+        out.set_item(
+            "velocities",
+            column_array(py, &velocities, "float64", &[n_frames, n_atoms, 3])?,
+        )?;
+        drop(velocities);
+        out.set_item("velocities_set", velocities_set)?;
+        let masses = std::mem::take(&mut block.masses);
+        out.set_item(
+            "masses",
+            column_array(py, &masses, "float64", &[n_frames, n_atoms])?,
+        )?;
+        drop(masses);
+        let numbers = std::mem::take(&mut block.numbers);
+        out.set_item(
+            "numbers",
+            column_array(py, &numbers, "uint32", &[n_frames, n_atoms])?,
+        )?;
+        drop(numbers);
+        let constraints = std::mem::take(&mut block.constraints);
+        out.set_item(
+            "constraints",
+            column_array(py, &constraints, "uint8", &[n_frames, n_atoms, 3])?,
+        )?;
+        drop(constraints);
+        out.set_item(
+            "cell",
+            column_array(py, &block.cells, "float64", &[n_frames, 3, 3])?,
+        )?;
+        out.set_item(
+            "energy",
+            column_array(py, &block.energy, "float64", &[n_frames])?,
+        )?;
+        out.set_item(
+            "energy_set",
+            PyList::new(py, block.energy_set.iter().copied())?,
+        )?;
+        out.set_item(
+            "frame_index",
+            column_array(py, &block.frame_index, "float64", &[n_frames])?,
+        )?;
+        out.set_item(
+            "frame_index_set",
+            PyList::new(py, block.frame_index_set.iter().copied())?,
+        )?;
+        let pbc = PyList::empty(py);
+        for flag in block.pbc.chunks(3) {
+            pbc.append(PyTuple::new(py, flag.iter().copied())?)?;
+        }
+        out.set_item("pbc", pbc)?;
+        out.set_item("pbc_set", PyList::new(py, block.pbc_set.iter().copied())?)?;
+        let runs = PyList::empty(py);
+        for frame in &block.symbol_runs {
+            let one = PyList::empty(py);
+            for (sym, count) in frame {
+                one.append((sym.as_str(), *count))?;
+            }
+            runs.append(one)?;
+        }
+        out.set_item("symbol_runs", runs)?;
+        Ok(out.unbind())
+    }
+
     /// Prefer frames_soa; fallback parse CON. List of (x,y,z).
     fn get_positions(&self, traj_id: u64, frame_idx: u32) -> PyResult<Vec<(f64, f64, f64)>> {
         let v = self
@@ -1020,6 +1144,23 @@ impl PyConCorpus {
             .map(|h| h.to_bytes().to_vec())
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))
     }
+}
+
+fn column_array<'py, T: Element>(
+    py: Python<'py>,
+    data: &[T],
+    dtype: &str,
+    shape: &[usize],
+) -> PyResult<Bound<'py, PyAny>> {
+    let np = py
+        .import("numpy")
+        .map_err(|_| PyRuntimeError::new_err("read_arrays requires numpy"))?;
+    let kw = PyDict::new(py);
+    kw.set_item("dtype", dtype)?;
+    kw.set_item("order", "C")?;
+    let arr = np.call_method("empty", (shape.to_vec(),), Some(&kw))?;
+    PyBuffer::<T>::get(&arr)?.copy_from_slice(py, data)?;
+    Ok(arr)
 }
 
 /// Unidirectional RCSO broadcast on the caller's mpi4py communicator.

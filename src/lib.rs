@@ -40,7 +40,7 @@ pub use catalog::{
     MAX_CATALOG_RECORD_BYTES,
 };
 pub use cooked_soa::CookedSoa;
-pub use corpus::{frame_fmax, ConCorpus, TrajMeta};
+pub use corpus::{frame_fmax, ConCorpus, MaterializedRead, TrajMeta};
 pub use error::{ClaimError, Error, Result};
 pub use export_h5md::{H5mdArrays, H5mdCollectOpts};
 pub use export_xyz::{write_frame_extxyz, write_frames_extxyz};
