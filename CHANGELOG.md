@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.1] - 2026-12-08
+
+### Documentation
+
+- Removed `myst-parser` from Org-mode Sphinx build.
+
+### CI
+
+- Synchronized `readcon-core` lockstep pin (`=0.26.0`) and updated GitHub Actions artifact pins.
 ## v0.3.0 - 2026-12-03
 #### Build system
 - require readcon-core 0.25.0
