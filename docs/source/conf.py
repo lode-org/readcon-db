@@ -22,7 +22,6 @@ extensions = [
     "sphinx.ext.intersphinx",
     "sphinx_copybutton",
     "sphinx_design",
-    "myst_parser",
 ]
 try:
     import sphinx_sitemap  # noqa: F401
@@ -34,7 +33,6 @@ except ImportError:
 templates_path = ["_templates"]
 exclude_patterns = []
 
-myst_enable_extensions = ["colon_fence", "deflist"]
 source_suffix = {".rst": "restructuredtext"}
 master_doc = "index"
 
