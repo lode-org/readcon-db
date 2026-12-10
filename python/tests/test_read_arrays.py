@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import readcon
 from readcon_db import ConCorpus
 
 FIXTURE = Path(__file__).resolve().parents[2] / "resources" / "test"
@@ -16,7 +17,12 @@ def _symbols(runs):
     return out
 
 
-def _matches_frame(got, frame):
+def _cell_matrix(db, traj_id, frame_idx):
+    text = db.get_frame_text(traj_id, frame_idx)
+    return readcon.read_con_string(text)[0].cell_matrix
+
+
+def _matches_frame(got, frame, cell_matrix):
     pos = np.asarray(got["positions"])
     assert pos.dtype == np.float64
     assert pos.shape == (1, len(frame), 3)
@@ -34,7 +40,7 @@ def _matches_frame(got, frame):
     assert cell.shape == (1, 3, 3)
     assert cell.dtype == np.float64
     assert cell.flags.c_contiguous
-    assert np.array_equal(np.diag(cell[0]), np.asarray(frame.cell, dtype=np.float64))
+    assert np.array_equal(cell[0], np.asarray(cell_matrix, dtype=np.float64))
 
 
 def test_read_arrays_matches_get_frame_cooked_and_uncooked(tmp_path):
@@ -44,7 +50,8 @@ def test_read_arrays_matches_get_frame_cooked_and_uncooked(tmp_path):
 
     assert db.has_valid_cooked_soa(1, 0) is False
     plain = db.get_frame(1, 0)
-    _matches_frame(db.read_arrays(1, 0), plain)
+    plain_cell = _cell_matrix(db, 1, 0)
+    _matches_frame(db.read_arrays(1, 0), plain, plain_cell)
     whole = db.read_arrays(1)
     assert np.array_equal(
         whole["positions"], db.read_arrays(1, frame_idx=0)["positions"]
@@ -56,10 +63,10 @@ def test_read_arrays_matches_get_frame_cooked_and_uncooked(tmp_path):
     db.cook_frame(1, 0)
     db.cook_frame(2, 0)
     assert db.has_valid_cooked_soa(1, 0) is True
-    _matches_frame(db.read_arrays(1, 0), plain)
+    _matches_frame(db.read_arrays(1, 0), plain, plain_cell)
     moving = db.get_frame(2, 0)
     cooked_moving = db.read_arrays(2, frame_idx=0)
-    _matches_frame(cooked_moving, moving)
+    _matches_frame(cooked_moving, moving, _cell_matrix(db, 2, 0))
     assert cooked_moving["forces"] is not None
     assert bool(cooked_moving["velocities_set"]) is True
     assert bool(cooked_moving["energy_set"][0]) is True
@@ -114,3 +121,22 @@ def test_read_arrays_edge_cases(tmp_path):
     db.extend_trajectory_str(2, sulfolene, source="s.con")
     with pytest.raises(RuntimeError):
         db.read_arrays(2)
+
+
+def test_read_arrays_cell_is_the_full_matrix(tmp_path):
+    text = (FIXTURE / "tiny_cuh2.con").read_text()
+    lines = text.splitlines()
+    lines[3] = "90.000000 80.000000 70.000000"
+    sheared = "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+    db = ConCorpus(str(tmp_path / "cell"))
+    db.append_trajectory_str(1, sheared, source="shear.con")
+    frame = db.get_frame(1, 0)
+    matrix = np.asarray(_cell_matrix(db, 1, 0), dtype=np.float64)
+    off = matrix.copy()
+    np.fill_diagonal(off, 0.0)
+    assert np.any(off != 0.0)
+    diagonal = np.diag(np.diag(matrix))
+    assert not np.array_equal(matrix, diagonal)
+    _matches_frame(db.read_arrays(1, 0), frame, matrix)
+    db.cook_frame(1, 0)
+    _matches_frame(db.read_arrays(1, 0), frame, matrix)
