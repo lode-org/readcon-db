@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 from readcon_db import ConCorpus
 
 FIXTURE = Path(__file__).resolve().parents[2] / "resources" / "test"
@@ -26,7 +27,9 @@ def _matches_frame(got, frame):
         assert pos[0, i, 0] == atom.x
         assert pos[0, i, 1] == atom.y
         assert pos[0, i, 2] == atom.z
-    assert _symbols(got["symbol_runs"][0]) == [frame.atoms[i].symbol for i in range(len(frame))]
+    assert _symbols(got["symbol_runs"][0]) == [
+        frame.atoms[i].symbol for i in range(len(frame))
+    ]
     cell = np.asarray(got["cell"])
     assert cell.shape == (1, 3, 3)
     assert cell.dtype == np.float64
@@ -43,7 +46,9 @@ def test_read_arrays_matches_get_frame_cooked_and_uncooked(tmp_path):
     plain = db.get_frame(1, 0)
     _matches_frame(db.read_arrays(1, 0), plain)
     whole = db.read_arrays(1)
-    assert np.array_equal(whole["positions"], db.read_arrays(1, frame_idx=0)["positions"])
+    assert np.array_equal(
+        whole["positions"], db.read_arrays(1, frame_idx=0)["positions"]
+    )
     spanned = db.read_arrays(1, index_min=0, index_max=0)
     assert np.array_equal(spanned["positions"], whole["positions"])
     assert spanned["symbol_runs"] == whole["symbol_runs"]
@@ -62,3 +67,50 @@ def test_read_arrays_matches_get_frame_cooked_and_uncooked(tmp_path):
     index = np.asarray(cooked_moving["frame_index"])
     assert index.dtype == np.uint64
     assert int(index[0]) == 0
+
+
+def test_read_arrays_edge_cases(tmp_path):
+    db = ConCorpus(str(tmp_path / "edge"))
+    empty = db.read_arrays(99)
+    assert empty["n_frames"] == 0
+    assert empty["n_atoms"] == 0
+    assert empty["positions"].shape == (0, 0, 3)
+    assert empty["forces"] is None
+    assert empty["velocities"].shape == (0, 0, 3)
+    assert empty["velocities_set"] is False
+    assert empty["cell"].shape == (0, 3, 3)
+    assert empty["frame_index"].dtype == np.uint64
+    assert empty["symbol_runs"] == []
+
+    with pytest.raises(RuntimeError):
+        db.read_arrays(99, frame_idx=0)
+
+    plain = (FIXTURE / "tiny_cuh2.con").read_text()
+    forced = (FIXTURE / "tiny_cuh2_forces.con").read_text()
+    vel_forced = (FIXTURE / "tiny_cuh2_vel_forces.con").read_text()
+    sulfolene = (FIXTURE / "sulfolene.con").read_text()
+
+    db.append_trajectory_str(1, plain, source="p.con")
+    db.extend_trajectory_str(1, forced, source="f.con")
+    db.extend_trajectory_str(1, vel_forced, source="vf.con")
+    mixed = db.read_arrays(1)
+    assert mixed["n_frames"] == 3
+    assert mixed["forces"] is None
+    assert mixed["velocities_set"] is False
+    assert np.all(mixed["velocities"][0] == 0.0)
+    assert np.all(mixed["velocities"][1] == 0.0)
+    assert not np.all(mixed["velocities"][2] == 0.0)
+    sub = db.read_arrays(1, index_min=1, index_max=2)
+    assert sub["n_frames"] == 2
+    assert sub["forces"] is not None
+    assert np.array_equal(sub["positions"], mixed["positions"][1:3])
+    inverted = db.read_arrays(1, index_min=2, index_max=1)
+    assert inverted["n_frames"] == 0
+
+    with pytest.raises(RuntimeError):
+        db.read_arrays(1, frame_idx=0, index_min=0)
+
+    db.append_trajectory_str(2, plain, source="p.con")
+    db.extend_trajectory_str(2, sulfolene, source="s.con")
+    with pytest.raises(RuntimeError):
+        db.read_arrays(2)

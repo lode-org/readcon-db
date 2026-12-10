@@ -2197,13 +2197,17 @@ impl ConCorpus {
                 }
             }
             if cooked.forces.is_empty() {
-                forces_set = false;
+                if forces_set {
+                    forces_set = false;
+                    out.forces = Vec::new();
+                }
+            } else if forces_set {
+                out.forces.extend_from_slice(&cooked.forces);
             }
             if !cooked.velocities_set {
                 velocities_set = false;
             }
             out.positions.extend_from_slice(&cooked.positions);
-            out.forces.extend_from_slice(&cooked.forces);
             out.velocities.extend_from_slice(&cooked.velocities);
             out.masses.extend_from_slice(&cooked.masses);
             out.numbers.extend_from_slice(&cooked.numbers);
@@ -2216,9 +2220,6 @@ impl ConCorpus {
             out.pbc.extend_from_slice(&cooked.pbc);
             out.pbc_set.push(cooked.pbc_set);
             out.symbol_runs.push(cooked.symbol_runs);
-        }
-        if !forces_set {
-            out.forces.clear();
         }
         out.n_frames = keys.len() as u32;
         out.n_atoms = n_atoms.unwrap_or(0);
@@ -4813,6 +4814,77 @@ mod tests {
         assert_eq!(cooked.frame_index, vec![big]);
         assert_eq!(cooked.frame_index_set, vec![true]);
         assert_eq!(cooked.positions, parsed.positions);
+    }
+
+    #[test]
+    fn read_materialized_edge_cases_and_mixed_forces_capacity() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+
+        let empty = db.read_materialized(99, None).unwrap();
+        assert_eq!(empty.n_frames, 0);
+        assert_eq!(empty.n_atoms, 0);
+        assert!(!empty.forces_set);
+        assert!(!empty.velocities_set);
+        assert!(empty.positions.is_empty());
+        assert!(db.read_materialized(99, Some(0)).is_err());
+
+        let plain = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
+        let forced = std::fs::read_to_string(fixture("tiny_cuh2_forces.con")).unwrap();
+        let vel_forced = std::fs::read_to_string(fixture("tiny_cuh2_vel_forces.con")).unwrap();
+        let sulfolene = std::fs::read_to_string(fixture("sulfolene.con")).unwrap();
+
+        // Plain then forced: forces must not allocate after forces_set becomes false.
+        db.append_trajectory_str(1, &plain, "plain.con").unwrap();
+        db.extend_trajectory_str(1, &forced, "forced.con").unwrap();
+        db.extend_trajectory_str(1, &vel_forced, "vf.con").unwrap();
+        let un_1 = db.read_materialized(1, None).unwrap();
+        assert_eq!(un_1.n_frames, 3);
+        assert!(!un_1.forces_set);
+        assert!(un_1.forces.is_empty());
+        assert_eq!(un_1.forces.capacity(), 0);
+        assert!(!un_1.velocities_set);
+
+        // Mix cooked (frame 0), legacy numeric-only (frame 1), and uncooked (frame 2).
+        let k0 = FrameKey {
+            traj_id: 1,
+            frame_idx: 0,
+        };
+        let k1 = FrameKey {
+            traj_id: 1,
+            frame_idx: 1,
+        };
+        db.cook_frame(k0).unwrap();
+        db.cook_frame(k1).unwrap();
+        let b1 = db.get_cooked_soa_bytes(k1).unwrap().unwrap();
+        let legacy1 = crate::cooked_soa::numeric_only_blob(&b1).unwrap();
+        put_cooked(&db, k1, &legacy1);
+        let mixed_tier = db.read_materialized(1, None).unwrap();
+        same_columns(&mixed_tier, &un_1);
+        assert_eq!(mixed_tier.forces.capacity(), 0);
+
+        // Forced then plain: accumulated forces buffer must be released.
+        db.append_trajectory_str(2, &forced, "forced.con").unwrap();
+        db.extend_trajectory_str(2, &plain, "plain.con").unwrap();
+        let un_2 = db.read_materialized(2, None).unwrap();
+        assert_eq!(un_2.n_frames, 2);
+        assert!(!un_2.forces_set);
+        assert!(un_2.forces.is_empty());
+        assert_eq!(un_2.forces.capacity(), 0);
+
+        // Inverted span is empty; sub-span covering forced frames has forces.
+        let inv = db.read_materialized_span(1, None, Some((2, 1))).unwrap();
+        assert_eq!(inv.n_frames, 0);
+        let sub = db.read_materialized_span(1, None, Some((1, 2))).unwrap();
+        assert_eq!(sub.n_frames, 2);
+        assert!(sub.forces_set);
+        assert_eq!(sub.forces.len(), 2 * 4 * 3);
+
+        // Mixed atom counts fail cleanly.
+        db.append_trajectory_str(3, &plain, "plain.con").unwrap();
+        db.extend_trajectory_str(3, &sulfolene, "sulfolene.con")
+            .unwrap();
+        assert!(db.read_materialized(3, None).is_err());
     }
 
     #[test]

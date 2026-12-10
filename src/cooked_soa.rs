@@ -600,8 +600,9 @@ fn numbers_match_runs(runs: &[(String, u32)], numbers: &[u32], n: usize) -> bool
 }
 
 fn take_bytes(bytes: &[u8], off: &mut usize, n: usize) -> Option<Vec<u8>> {
-    let raw = bytes.get(*off..*off + n)?;
-    *off += n;
+    let end = off.checked_add(n)?;
+    let raw = bytes.get(*off..end)?;
+    *off = end;
     Some(raw.to_vec())
 }
 
