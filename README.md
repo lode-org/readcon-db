@@ -112,6 +112,28 @@ Python `append_trajectory_frames` commits 64 frames at a time. `get_frame` retur
 
 Full ABI table, logo, Sphinx docs, and site: see `docs/`, `website/`, `assets/logo/`, `CHANGELOG.md`. Fortran module notes: `fortran/README.md`, `fortran/ReadConDb/`.
 
+## Fair bulk read versus ASE
+
+`examples/benchmarks/fair_ase_protocol.py` times a warm full read of one
+100,000-atom frame. The arms are `read_arrays`, `positions_f64`, and ASE.
+They run serially. Each round samples every arm, and the arm that leads
+the round rotates. One warmup of each arm is discarded. The handles stay
+open. `n` is 12. The median is type 7. A read shorter than 50 ms is
+repeated until the timed spans cover 50 ms. The 99% interval is a
+100,000-draw bootstrap of that median, seed `20261205`.
+
+```bash
+cargo build --release --locked --features python
+RAYON_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 \
+  python examples/benchmarks/fair_ase_protocol.py --atoms 100000 --n 12
+```
+
+The script stores the CON text, runs the same recook as
+`readcon-db recook-all <corpus>`, and prints `recooked N frames`.
+`READCON_BULK_PATH` selects `read_arrays` or `positions_f64` when a caller
+does not name the arm. A small run is `--smoke` (`n` 2).
+
 ## Questions and bug reports
 
 Ask questions and report bugs on the [GitHub issue tracker](https://github.com/lode-org/readcon-db/issues).
