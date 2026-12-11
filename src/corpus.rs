@@ -4722,6 +4722,14 @@ mod tests {
                 assert_eq!(got.constraints, frame.constraints);
                 assert_eq!(got.cells, frame.cell.to_vec());
                 assert_eq!(got.frame_index, vec![frame.frame_index]);
+                assert_eq!(got.forces_set, !frame.forces.is_empty());
+                assert_eq!(got.forces, frame.forces);
+                assert_eq!(got.velocities, frame.velocities);
+                assert_eq!(got.velocities_set, frame.velocities_set);
+                assert_eq!(got.energy, vec![frame.energy]);
+                assert_eq!(got.energy_set, vec![frame.energy_set]);
+                assert_eq!(got.pbc, frame.pbc.to_vec());
+                assert_eq!(got.pbc_set, vec![frame.pbc_set]);
             }
         }
     }
@@ -4785,6 +4793,79 @@ mod tests {
                 assert_served_or_parsed(&db, key, &edited, &parsed);
             }
         }
+    }
+
+    fn edit_field(
+        blob: &[u8],
+        changed: impl Fn(
+            &crate::cooked_soa::MaterializedFrame,
+            &crate::cooked_soa::MaterializedFrame,
+        ) -> bool,
+    ) -> Vec<u8> {
+        let original = crate::cooked_soa::MaterializedFrame::from_blob(blob).expect("cooked");
+        for index in 0..blob.len() {
+            for delta in [1u8, 0xff] {
+                let mut edited = blob.to_vec();
+                edited[index] = edited[index].wrapping_add(delta);
+                let Some(frame) = crate::cooked_soa::MaterializedFrame::from_blob(&edited) else {
+                    continue;
+                };
+                if frame.positions != original.positions
+                    || frame.symbol_runs != original.symbol_runs
+                {
+                    continue;
+                }
+                if changed(&frame, &original) {
+                    return edited;
+                }
+            }
+        }
+        panic!("no decodable edit changed the field");
+    }
+
+    #[test]
+    fn cooked_edit_serves_corrupted_force_velocity_energy_and_pbc() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let key = FrameKey {
+            traj_id: 1,
+            frame_idx: 0,
+        };
+        db.append_trajectory_path(1, fixture("tiny_cuh2_vel_forces.con"))
+            .unwrap();
+        let parsed = db.read_materialized(1, Some(0)).unwrap();
+        db.cook_frame(key).unwrap();
+        let blob = db.get_cooked_soa_bytes(key).unwrap().unwrap();
+        assert!(parsed.forces_set);
+        assert!(parsed.velocities_set);
+        assert_eq!(parsed.energy_set, vec![true]);
+
+        let force = edit_field(&blob, |frame, original| frame.forces != original.forces);
+        let force_frame = crate::cooked_soa::MaterializedFrame::from_blob(&force).unwrap();
+        assert_ne!(force_frame.forces, parsed.forces);
+        assert_served_or_parsed(&db, key, &force, &parsed);
+        let served = db.read_materialized(1, Some(0)).unwrap();
+        assert_eq!(served.forces, force_frame.forces);
+        assert_ne!(served.forces, parsed.forces);
+
+        let velocity = edit_field(&blob, |frame, original| {
+            frame.velocities != original.velocities
+        });
+        let velocity_frame = crate::cooked_soa::MaterializedFrame::from_blob(&velocity).unwrap();
+        assert_ne!(velocity_frame.velocities, parsed.velocities);
+        assert_served_or_parsed(&db, key, &velocity, &parsed);
+
+        let energy = edit_field(&blob, |frame, original| frame.energy != original.energy);
+        let energy_frame = crate::cooked_soa::MaterializedFrame::from_blob(&energy).unwrap();
+        assert_ne!(energy_frame.energy, parsed.energy[0]);
+        assert_served_or_parsed(&db, key, &energy, &parsed);
+
+        let pbc = edit_field(&blob, |frame, original| {
+            frame.pbc != original.pbc || frame.pbc_set != original.pbc_set
+        });
+        let pbc_frame = crate::cooked_soa::MaterializedFrame::from_blob(&pbc).unwrap();
+        assert!(pbc_frame.pbc != parsed.pbc.as_slice() || pbc_frame.pbc_set != parsed.pbc_set[0]);
+        assert_served_or_parsed(&db, key, &pbc, &parsed);
     }
 
     #[test]

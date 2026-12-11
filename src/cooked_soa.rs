@@ -323,9 +323,6 @@ impl MaterializedFrame {
         if off != bytes.len() {
             return None;
         }
-        if !numbers_match_runs(&symbol_runs, &numbers, n) {
-            return None;
-        }
         Some(Self {
             n_atoms: natoms,
             positions,
@@ -578,25 +575,6 @@ fn read_symbol_runs(
 
 fn atomic_number(sym: &str) -> u32 {
     u32::try_from(readcon_core::helpers::symbol_to_atomic_number(sym)).unwrap_or(0)
-}
-
-fn numbers_match_runs(runs: &[(String, u32)], numbers: &[u32], n: usize) -> bool {
-    if numbers.len() != n {
-        return false;
-    }
-    let mut idx = 0usize;
-    for (sym, count) in runs {
-        let z = atomic_number(sym);
-        let count_us = *count as usize;
-        if idx + count_us > numbers.len() {
-            return false;
-        }
-        if numbers[idx..idx + count_us].iter().any(|got| *got != z) {
-            return false;
-        }
-        idx += count_us;
-    }
-    idx == n
 }
 
 fn take_bytes(bytes: &[u8], off: &mut usize, n: usize) -> Option<Vec<u8>> {
