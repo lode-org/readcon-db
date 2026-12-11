@@ -1,8 +1,15 @@
 """The fair helper's symbol runs and masses match the cooked column."""
 
+import os
 import re
 import sys
 from pathlib import Path
+
+os.environ.setdefault("RAYON_NUM_THREADS", "1")
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["NUMEXPR_NUM_THREADS"] = "1"
 
 import numpy as np
 import pytest
@@ -261,3 +268,127 @@ def test_every_mass_storage_kind_matches_read_arrays(kind, tmp_path):
     # Low 32 mantissa bits change a correct f64-to-f16 round and not half's.
     if kind == "float16":
         _masses_match(kind, "1024.5000000000002", tmp_path)
+
+
+def test_lead_rotates_across_twelve_rounds():
+    leads = [fair.lead_order(i)[0] for i in range(12)]
+    assert leads.count("read_arrays") == 4
+    assert leads.count("positions_f64") == 4
+    assert leads.count("ase") == 4
+    assert fair.lead_order(0) == ("read_arrays", "positions_f64", "ase")
+    assert fair.lead_order(1) == ("positions_f64", "ase", "read_arrays")
+    assert fair.lead_order(2) == ("ase", "read_arrays", "positions_f64")
+
+
+def test_bootstrap_restarts_each_generator():
+    values = [float(i) for i in range(1, 13)]
+    assert fair.bootstrap_type7_interval(values) == fair.bootstrap_type7_interval(
+        values
+    )
+    low, high = fair.bootstrap_type7_interval(values)
+    assert low <= fair.median_type7(values) <= high
+
+
+def test_bulk_path_selector(tmp_path, monkeypatch):
+    text, records = fair.build_text_records(1, 2)
+    db = ConCorpus(str(tmp_path / "corpus"))
+    db.append_trajectory_str(1, text, source="t.con")
+    assert db.has_valid_cooked_soa(1, 0) is False
+    monkeypatch.setenv("READCON_BULK_PATH", "read_arrays")
+    with pytest.raises(AssertionError, match="read_arrays"):
+        fair.materialize_xyz(db, 1)
+    assert db.recook_all() == 1
+    monkeypatch.delenv("READCON_BULK_PATH")
+    cooked = fair.materialize_xyz(db, 1)
+    assert cooked["bulk_path"] == "read_arrays"
+    fair.check_materialized(cooked, records)
+    monkeypatch.setenv("READCON_BULK_PATH", "positions_f64")
+    parsed = fair.materialize_xyz(db, 1)
+    assert parsed["bulk_path"] == "positions_f64"
+    assert db.has_valid_cooked_soa(1, 0) is True
+    fair.check_materialized(parsed, records)
+    assert parsed["symbol_runs"] == cooked["symbol_runs"]
+
+
+def test_smoke_interleaved_bulk_read(tmp_path, capsys):
+    out = tmp_path / "out"
+    result = fair.warm_bulk_read(n_atoms=8, n_frames=1, n_samples=2, out=out)
+    captured = capsys.readouterr().out
+    assert "recooked 1 frames" in captured
+    assert "host" not in captured.lower()
+    assert result["workload"] == "atoms-8"
+    assert result["n"] == 2
+    assert result["cache"] == "warm"
+    assert result["op"] == "full_read"
+    assert "host" not in result
+    paths = [row["bulk_path"] for row in result["rows"]]
+    assert paths == ["read_arrays", "positions_f64", None]
+    assert [row["tool"] for row in result["rows"]] == [
+        "readcon-db",
+        "readcon-db",
+        "ASE",
+    ]
+    for row in result["rows"]:
+        assert row["fidelity"] == "exact"
+        assert row["n"] == 2
+        assert row["warmup"] == 1
+        assert len(row["samples_s"]) == 2
+        assert row["ci99_low_s"] <= row["median_s"] <= row["ci99_high_s"]
+    written = (out / "atoms-8-warm.json").read_text()
+    assert "host" not in written.lower()
+    assert os.environ.get("READCON_BULK_PATH") in (None, "")
+
+
+def test_cleared_frame_index_set_fails(tmp_path):
+    text, records = fair.build_text_records(1, 2)
+    assert records[0]["frame_index"] == 0
+    db = ConCorpus(str(tmp_path / "corpus"))
+    db.append_trajectory_str(1, text, source="t.con")
+    assert db.recook_all() == 1
+    got = db.read_arrays(1)
+    assert list(got["frame_index_set"]) == [True]
+    assert int(got["frame_index"][0]) == 0
+    fair.check_materialized(got, records)
+    got["frame_index_set"] = [False]
+    with pytest.raises(AssertionError, match="frame_index_set"):
+        fair.check_materialized(got, records)
+
+
+def test_timed_reads_skip_full_split_and_cooked_decode(tmp_path, monkeypatch):
+    timed = {"on": False}
+    counts = {"cooked": 0, "groups": 0, "timed_cooked": 0, "timed_groups": 0}
+    real_cooked = ConCorpus.has_valid_cooked_soa
+
+    def cooked(self, *args, **kwargs):
+        counts["cooked"] += 1
+        if timed["on"]:
+            counts["timed_cooked"] += 1
+        return real_cooked(self, *args, **kwargs)
+
+    real_groups = fair.type_group_counts
+
+    def groups(text):
+        counts["groups"] += 1
+        if timed["on"]:
+            counts["timed_groups"] += 1
+        return real_groups(text)
+
+    real_sample = fair.sample_operation
+
+    def sample(run, teardown=None, span=fair.SAMPLE_S):
+        def clocked():
+            timed["on"] = True
+            try:
+                run()
+            finally:
+                timed["on"] = False
+
+        return real_sample(clocked, teardown, span=span)
+
+    monkeypatch.setattr(ConCorpus, "has_valid_cooked_soa", cooked)
+    monkeypatch.setattr(fair, "type_group_counts", groups)
+    monkeypatch.setattr(fair, "sample_operation", sample)
+    fair.warm_bulk_read(n_atoms=4, n_frames=1, n_samples=1, span_s=0.0)
+    assert counts["timed_cooked"] == 0
+    assert counts["timed_groups"] == 0
+    assert counts["cooked"] >= 2
