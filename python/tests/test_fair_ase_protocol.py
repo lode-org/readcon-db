@@ -336,19 +336,19 @@ def test_smoke_interleaved_bulk_read(tmp_path, capsys):
     assert "host" not in written.lower()
     assert os.environ.get("READCON_BULK_PATH") in (None, "")
     rounds: dict[int, list[str]] = {}
-    leads: dict[int, str] = {}
+    leads: dict[int, set[str]] = {}
     for line in captured.splitlines():
         if not line.startswith("sample "):
             continue
         fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
         index = int(fields["i"])
         rounds.setdefault(index, []).append(fields["arm"])
-        leads[index] = fields["lead"]
+        leads.setdefault(index, set()).add(fields["lead"])
     assert sorted(rounds) == [0, 1]
     for index, arms in rounds.items():
         order = fair.lead_order(index)
         assert tuple(arms) == order
-        assert leads[index] == order[0]
+        assert leads[index] == {order[0]}
     assert leads[0] != leads[1]
 
 
