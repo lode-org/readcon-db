@@ -61,7 +61,9 @@ def main(argv: list[str]) -> int:
     subprocess.check_call(cmd, cwd=src_root, env=env)
     cargo_target = env.get("CARGO_BUILD_TARGET", "").strip()
     if cargo_target:
-        target_subdir = Path(cargo_target).stem if cargo_target.endswith(".json") else cargo_target
+        target_subdir = (
+            Path(cargo_target).stem if cargo_target.endswith(".json") else cargo_target
+        )
         built = Path(target_dir) / target_subdir / profile
     else:
         built = Path(target_dir) / profile

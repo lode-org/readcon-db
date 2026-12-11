@@ -619,13 +619,9 @@ impl ConCorpus {
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    use std::sync::{Arc, Barrier};
+    use std::sync::{Arc, Barrier, Mutex};
     use std::thread;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-    /// Keep sampling until one call returns inside the 1ms margin, or this
-    /// elapses. A scheduler bound. Zero eligible iterations is a failure.
-    const STORED_EXPIRY_RETRY_LIMIT: Duration = Duration::from_secs(5);
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn stored_expiry_ms(corpus: &ConCorpus, namespace: &[u8], task: &[u8]) -> u64 {
         let key = work_key(namespace, task).unwrap();
@@ -641,18 +637,6 @@ mod tests {
         let returned_ns = returned.duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let lease_ns = u128::from(lease_secs) * 1_000_000_000;
         expiry_ns >= returned_ns + lease_ns
-    }
-
-    fn returned_within_margin(
-        before: Instant,
-        before_wall: SystemTime,
-        returned: SystemTime,
-    ) -> bool {
-        before.elapsed() < Duration::from_millis(1)
-            && returned
-                .duration_since(before_wall)
-                .map(|gap| gap < Duration::from_millis(1))
-                .unwrap_or(false)
     }
 
     /// `floor(sample) + lease + 1ms`. Rejected: a sub-ms sample stays on the
@@ -709,6 +693,29 @@ mod tests {
         }
     }
 
+    /// A clock the test moves. Renew reads it again after the claim is stored.
+    struct ManualClock(Mutex<u128>);
+
+    impl ManualClock {
+        fn new(now_ns: u128) -> Self {
+            Self(Mutex::new(now_ns))
+        }
+
+        fn set(&self, now_ns: u128) {
+            *self.0.lock().unwrap() = now_ns;
+        }
+    }
+
+    impl Clock for ManualClock {
+        fn unix_time_nanos(&self) -> Result<u128> {
+            Ok(*self.0.lock().unwrap())
+        }
+    }
+
+    fn unix_time_at(nanos: u128) -> SystemTime {
+        UNIX_EPOCH + Duration::from_nanos(u64::try_from(nanos).unwrap())
+    }
+
     #[test]
     fn try_claim_stored_expiry_covers_return_within_margin() {
         // Stored expiry covers `return + lease` only while the return stays
@@ -753,40 +760,79 @@ mod tests {
 
     #[test]
     fn renew_claim_stored_expiry_covers_return_plus_lease() {
-        let dir = tempfile::tempdir().unwrap();
-        let corpus = ConCorpus::open(dir.path()).unwrap();
-        let namespace = b"jobs";
-        let task = b"task-renew-expiry";
-        assert_eq!(
-            corpus.try_claim(namespace, task, b"owner-a", 30).unwrap(),
-            ClaimStatus::Acquired
-        );
-        let started = Instant::now();
-        let mut eligible = 0u32;
-        let mut trial = 0u32;
-        while started.elapsed() < STORED_EXPIRY_RETRY_LIMIT && eligible < 1 {
-            trial += 1;
-            let before = Instant::now();
-            let before_wall = SystemTime::now();
-            corpus.renew_claim(namespace, task, b"owner-a", 1).unwrap();
-            let returned = SystemTime::now();
-            if !returned_within_margin(before, before_wall, returned) {
-                continue;
-            }
-            eligible += 1;
-            let expiry_ms = stored_expiry_ms(&corpus, namespace, task);
+        // The stored deadline follows the corpus clock. Moving that clock
+        // forward by an exact number of milliseconds moves the expiry by
+        // the same count. A host return inside one millisecond is not part
+        // of the assertion: a slow commit used to miss that window every time.
+        let margin_ns = u128::from(LEASE_RETURN_MARGIN_MS) * NANOS_PER_MILLI;
+        let lease_secs = 1;
+        let lease_ms = lease_millis(lease_secs).unwrap();
+        let step_ms = 5u128;
+        let offsets: &[u128] = &[0, 1, NANOS_PER_MILLI - 1];
+        for (trial, &offset) in offsets.iter().enumerate() {
+            let sample_ns = 1_700_000_000_000u128 * NANOS_PER_MILLI + offset;
+            let clock = Arc::new(ManualClock::new(sample_ns));
+            let installed: Arc<dyn Clock> = clock.clone();
+            let dir = tempfile::tempdir().unwrap();
+            let corpus = ConCorpus::open(dir.path()).unwrap().with_clock(installed);
+            let task = format!("renew-expiry-{trial}");
+            assert_eq!(
+                corpus
+                    .try_claim(b"jobs", task.as_bytes(), b"owner-a", lease_secs)
+                    .unwrap(),
+                ClaimStatus::Acquired
+            );
+            let first = stored_expiry_ms(&corpus, b"jobs", task.as_bytes());
+            let ceil_ms = u64::try_from(sample_ns.div_ceil(NANOS_PER_MILLI)).unwrap();
+            assert_eq!(
+                first,
+                ceil_ms + lease_ms + LEASE_RETURN_MARGIN_MS,
+                "trial {trial}: claim expiry"
+            );
+
+            let later_ns = sample_ns + step_ms * NANOS_PER_MILLI;
+            clock.set(later_ns);
+            corpus
+                .renew_claim(b"jobs", task.as_bytes(), b"owner-a", lease_secs)
+                .unwrap();
+            let renewed = stored_expiry_ms(&corpus, b"jobs", task.as_bytes());
+            let later_ceil = u64::try_from(later_ns.div_ceil(NANOS_PER_MILLI)).unwrap();
+            assert_eq!(
+                renewed,
+                later_ceil + lease_ms + LEASE_RETURN_MARGIN_MS,
+                "trial {trial}: renew expiry"
+            );
+            assert_eq!(
+                renewed,
+                first + u64::try_from(step_ms).unwrap(),
+                "trial {trial}: expiry did not follow the clock"
+            );
+            assert!(renewed > first, "trial {trial}: expiry went backwards");
+
+            corpus
+                .renew_claim(b"jobs", task.as_bytes(), b"owner-a", lease_secs)
+                .unwrap();
+            assert_eq!(
+                stored_expiry_ms(&corpus, b"jobs", task.as_bytes()),
+                renewed,
+                "trial {trial}: a second renew at the same sample changed the expiry"
+            );
+
+            let last_covered_ns = u128::from(renewed - lease_ms) * NANOS_PER_MILLI;
             assert!(
-                expiry_covers_return(expiry_ms, returned, 1),
-                "trial {trial}: stored expiry {expiry_ms} ms is earlier than return+1s ({returned:?})"
+                last_covered_ns >= later_ns + margin_ns - 1,
+                "trial {trial}: covered window is shorter than the return margin"
+            );
+            assert!(expiry_covers_return(
+                renewed,
+                unix_time_at(last_covered_ns),
+                lease_secs
+            ));
+            assert!(
+                !expiry_covers_return(renewed, unix_time_at(last_covered_ns + 1), lease_secs),
+                "trial {trial}: one nanosecond past the stored deadline is still covered"
             );
         }
-        println!(
-            "renew_claim_stored_expiry_covers_return_plus_lease asserting_iterations={eligible}"
-        );
-        assert!(
-            eligible >= 1,
-            "no renew_claim call returned within the 1ms margin ({trial} trials)"
-        );
     }
 
     #[test]
