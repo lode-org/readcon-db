@@ -119,7 +119,8 @@ Full ABI table, logo, Sphinx docs, and site: see `docs/`, `website/`, `assets/lo
 They run serially. Each round samples every arm, and the arm that leads
 the round rotates. One warmup of each arm is discarded. The handles stay
 open. `n` is 12. The median is type 7. A read shorter than 50 ms is
-repeated until the timed spans cover 50 ms. The 99% interval is a
+repeated until the timed spans cover 50 ms, and each sample is the mean
+of those repeats. The 99% interval is a
 100,000-draw bootstrap of that median, seed `20261205`.
 
 ```bash
@@ -132,7 +133,7 @@ RAYON_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
 The script stores the CON text, runs the same recook as
 `readcon-db recook-all <corpus>`, and prints `recooked N frames`.
 `READCON_BULK_PATH` selects `read_arrays` or `positions_f64` when a caller
-does not name the arm. A small run is `--smoke` (`n` 2).
+does not name the arm. A small run is `--smoke` (8 atoms, `n` 2).
 
 ## Questions and bug reports
 
