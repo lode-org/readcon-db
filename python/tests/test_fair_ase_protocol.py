@@ -2,7 +2,6 @@
 
 import os
 import re
-import sys
 from pathlib import Path
 
 os.environ.setdefault("RAYON_NUM_THREADS", "1")
@@ -11,15 +10,11 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["MKL_NUM_THREADS"] = "1"
 os.environ["NUMEXPR_NUM_THREADS"] = "1"
 
+import fair_ase_protocol as fair
 import numpy as np
 import pytest
 import readcon
 from readcon_db import ConCorpus
-
-BENCH = Path(__file__).resolve().parents[2] / "examples" / "benchmarks"
-sys.path.insert(0, str(BENCH))
-
-import fair_ase_protocol as fair
 
 SPLIT = """Random Number Seed
 {"con_spec_version":2}
@@ -251,7 +246,10 @@ def _masses_match(kind: str, mass: str, tmp_path: Path) -> None:
     db.append_trajectory_str(1, text, source=f"{kind}.con")
     got = db.read_arrays(1, 0)["masses"]
     assert got.shape == (1, 2)
-    assert np.ascontiguousarray(masses).tobytes() == np.ascontiguousarray(got).reshape(-1).tobytes()
+    assert (
+        np.ascontiguousarray(masses).tobytes()
+        == np.ascontiguousarray(got).reshape(-1).tobytes()
+    )
     db.cook_frame(1, 0)
     cooked = db.read_arrays(1, 0)["masses"]
     assert cooked.tobytes() == got.tobytes()

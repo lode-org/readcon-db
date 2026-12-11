@@ -24,3 +24,6 @@ Issues = "https://github.com/lode-org/readcon-db/issues"
 manifest-path = "../Cargo.toml"
 features = ["python"]
 module-name = "readcon_db"
+
+[tool.pytest.ini_options]
+pythonpath = ["../examples/benchmarks"]
