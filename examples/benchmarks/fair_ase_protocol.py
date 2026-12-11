@@ -845,12 +845,11 @@ def check_materialized(got: dict, records: list[dict]) -> None:
                 raise AssertionError("forces")
     energy = np.asarray(got["energy"], dtype=np.float64)
     for i, rec in enumerate(records):
-        if rec.get("energy") is None:
-            continue
-        if not got["energy_set"][i]:
-            raise AssertionError("energy missing")
-        if np.float64(energy[i]).tobytes() != np.float64(rec["energy"]).tobytes():
-            raise AssertionError(("energy", float(energy[i]), rec["energy"]))
+        if rec.get("energy") is not None:
+            if not got["energy_set"][i]:
+                raise AssertionError("energy missing")
+            if np.float64(energy[i]).tobytes() != np.float64(rec["energy"]).tobytes():
+                raise AssertionError(("energy", float(energy[i]), rec["energy"]))
         if not got["frame_index_set"][i]:
             raise AssertionError("frame_index_set")
         if int(got["frame_index"][i]) != rec["frame_index"]:

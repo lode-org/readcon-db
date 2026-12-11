@@ -337,6 +337,23 @@ def test_smoke_interleaved_bulk_read(tmp_path, capsys):
     assert os.environ.get("READCON_BULK_PATH") in (None, "")
 
 
+def test_frame_index_set_is_checked_when_energy_is_absent(tmp_path):
+    text, records = fair.build_text_records(1, 2)
+    records[0]["energy"] = None
+    db = ConCorpus(str(tmp_path / "corpus"))
+    db.append_trajectory_str(1, text, source="t.con")
+    assert db.recook_all() == 1
+    got = db.read_arrays(1)
+    fair.check_materialized(got, records)
+    got["frame_index_set"] = [False]
+    with pytest.raises(AssertionError, match="frame_index_set"):
+        fair.check_materialized(got, records)
+    got["frame_index_set"] = [True]
+    got["pbc"] = [(False, False, False)]
+    with pytest.raises(AssertionError, match="pbc"):
+        fair.check_materialized(got, records)
+
+
 def test_cleared_frame_index_set_fails(tmp_path):
     text, records = fair.build_text_records(1, 2)
     assert records[0]["frame_index"] == 0
@@ -354,7 +371,14 @@ def test_cleared_frame_index_set_fails(tmp_path):
 
 def test_timed_reads_skip_full_split_and_cooked_decode(tmp_path, monkeypatch):
     timed = {"on": False}
-    counts = {"cooked": 0, "groups": 0, "timed_cooked": 0, "timed_groups": 0}
+    counts = {
+        "cooked": 0,
+        "groups": 0,
+        "timed_cooked": 0,
+        "timed_groups": 0,
+        "check": 0,
+        "timed_check": 0,
+    }
     real_cooked = ConCorpus.has_valid_cooked_soa
 
     def cooked(self, *args, **kwargs):
@@ -383,10 +407,21 @@ def test_timed_reads_skip_full_split_and_cooked_decode(tmp_path, monkeypatch):
 
         return real_sample(clocked, teardown, span=span)
 
+    real_check = fair.check_materialized
+
+    def checking(got, records):
+        counts["check"] += 1
+        if timed["on"]:
+            counts["timed_check"] += 1
+        return real_check(got, records)
+
     monkeypatch.setattr(ConCorpus, "has_valid_cooked_soa", cooked)
     monkeypatch.setattr(fair, "type_group_counts", groups)
     monkeypatch.setattr(fair, "sample_operation", sample)
+    monkeypatch.setattr(fair, "check_materialized", checking)
     fair.warm_bulk_read(n_atoms=4, n_frames=1, n_samples=1, span_s=0.0)
     assert counts["timed_cooked"] == 0
     assert counts["timed_groups"] == 0
+    assert counts["timed_check"] == 0
+    assert counts["check"] >= 1
     assert counts["cooked"] >= 2
