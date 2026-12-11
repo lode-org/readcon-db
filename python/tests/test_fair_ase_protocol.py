@@ -335,6 +335,21 @@ def test_smoke_interleaved_bulk_read(tmp_path, capsys):
     written = (out / "atoms-8-warm.json").read_text()
     assert "host" not in written.lower()
     assert os.environ.get("READCON_BULK_PATH") in (None, "")
+    rounds: dict[int, list[str]] = {}
+    leads: dict[int, str] = {}
+    for line in captured.splitlines():
+        if not line.startswith("sample "):
+            continue
+        fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
+        index = int(fields["i"])
+        rounds.setdefault(index, []).append(fields["arm"])
+        leads[index] = fields["lead"]
+    assert sorted(rounds) == [0, 1]
+    for index, arms in rounds.items():
+        order = fair.lead_order(index)
+        assert tuple(arms) == order
+        assert leads[index] == order[0]
+    assert leads[0] != leads[1]
 
 
 def test_frame_index_set_is_checked_when_energy_is_absent(tmp_path):
