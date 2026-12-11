@@ -844,16 +844,35 @@ def check_materialized(got: dict, records: list[dict]) -> None:
             ):
                 raise AssertionError("forces")
     energy = np.asarray(got["energy"], dtype=np.float64)
+    if (
+        len(energy) != n_frames
+        or len(got["energy_set"]) != n_frames
+        or len(got["frame_index_set"]) != n_frames
+        or len(got["frame_index"]) != n_frames
+        or len(got["pbc"]) != n_frames
+        or len(got["symbol_runs"]) != n_frames
+    ):
+        raise AssertionError("frame count")
     for i, rec in enumerate(records):
         if rec.get("energy") is not None:
             if not got["energy_set"][i]:
                 raise AssertionError("energy missing")
             if np.float64(energy[i]).tobytes() != np.float64(rec["energy"]).tobytes():
                 raise AssertionError(("energy", float(energy[i]), rec["energy"]))
-        if not got["frame_index_set"][i]:
-            raise AssertionError("frame_index_set")
-        if int(got["frame_index"][i]) != rec["frame_index"]:
-            raise AssertionError("frame_index")
+        elif got["energy_set"][i]:
+            raise AssertionError("energy unexpected")
+        if rec.get("frame_index") is None:
+            if got["frame_index_set"][i]:
+                raise AssertionError("frame_index_set")
+        else:
+            if not got["frame_index_set"][i]:
+                raise AssertionError("frame_index_set")
+            got_index = got["frame_index"][i]
+            if (
+                isinstance(got_index, (bool, np.bool_))
+                or got_index != rec["frame_index"]
+            ):
+                raise AssertionError("frame_index")
         if tuple(bool(x) for x in got["pbc"][i]) != tuple(bool(x) for x in rec["pbc"]):
             raise AssertionError("pbc")
         expect_runs = rec.get("symbol_runs") or symbol_runs(rec["symbols"], None)

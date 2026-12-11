@@ -354,18 +354,32 @@ def test_smoke_interleaved_bulk_read(tmp_path, capsys):
 
 def test_frame_index_set_is_checked_when_energy_is_absent(tmp_path):
     text, records = fair.build_text_records(1, 2)
+    text = re.sub(r'"energy":-?[0-9.eE+-]+,', "", text, count=1)
     records[0]["energy"] = None
     db = ConCorpus(str(tmp_path / "corpus"))
     db.append_trajectory_str(1, text, source="t.con")
     assert db.recook_all() == 1
     got = db.read_arrays(1)
+    assert list(got["energy_set"]) == [False]
     fair.check_materialized(got, records)
+    got["energy_set"] = [True]
+    with pytest.raises(AssertionError, match="energy unexpected"):
+        fair.check_materialized(got, records)
+    got["energy_set"] = [False]
     got["frame_index_set"] = [False]
     with pytest.raises(AssertionError, match="frame_index_set"):
         fair.check_materialized(got, records)
     got["frame_index_set"] = [True]
+    got["frame_index"] = [99]
+    with pytest.raises(AssertionError, match="frame_index"):
+        fair.check_materialized(got, records)
+    got["frame_index"] = [0]
     got["pbc"] = [(False, False, False)]
     with pytest.raises(AssertionError, match="pbc"):
+        fair.check_materialized(got, records)
+    got["pbc"] = [(True, True, False)]
+    got["symbol_runs"] = [[("H", 2)]]
+    with pytest.raises(AssertionError, match="symbols"):
         fair.check_materialized(got, records)
 
 
