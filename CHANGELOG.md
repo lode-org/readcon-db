@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.3.2] - 2026-12-17
+
+### Features
+
+- Read cooked frame columns with `read_arrays`.
+- Add a contiguous `f64` positions read for one frame.
+- Time warm `read_arrays` against ASE.
+
+### Bug Fixes
+
+- Keep the hash index when units change on a duplicated frame.
+- Keep a repeated symbol's type groups apart.
+- Return an empty mass column for a zero-atom frame.
+- Reject a cooked blob that does not end on its extended block.
+- Drop a discarded forces buffer on a mixed `read_materialized` and format test.
+- Compare `frame_index_set` even when energy is absent.
+- Reject unexpected energy and length mismatches in `check_materialized`.
+
+### Build system
+
+- Require readcon 0.26 in the Python package.
+
 ## [0.3.1] - 2026-12-08
 
 ### Documentation
