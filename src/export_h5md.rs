@@ -2,6 +2,8 @@
 //! by the Python binding (h5py). This module owns layout so tests can
 //! check `[T][N][3]` without h5py.
 
+use readcon_core::export_xyz::edges33_from_header;
+
 use crate::corpus::ConCorpus;
 use crate::error::Result;
 use crate::select::Select;
@@ -70,10 +72,6 @@ fn boundary_from_pbc(pbc: Option<[bool; 3]>) -> [String; 3] {
     })
 }
 
-fn boxl_to_edges33(boxl: &[f64; 3]) -> [f64; 9] {
-    [boxl[0], 0.0, 0.0, 0.0, boxl[1], 0.0, 0.0, 0.0, boxl[2]]
-}
-
 fn uc(from: &str, to: &str) -> Result<f64> {
     readcon_core::units::unit_conversion_factor(from, to)
         .map_err(|e| crate::error::Error::Message(e.to_string()))
@@ -124,53 +122,6 @@ fn frame_time_ps(
         return Ok(f64::from(frame_idx) * dt * scale);
     }
     Ok(f64::from(frame_idx))
-}
-
-pub(crate) fn edges33_from_header(h: &readcon_core::types::FrameHeader) -> [f64; 9] {
-    if let Some(arr) = h.metadata.get("lattice_vectors").and_then(|v| v.as_array()) {
-        if arr.len() == 3 {
-            let mut out = [0.0f64; 9];
-            let mut ok = true;
-            for (i, row) in arr.iter().enumerate() {
-                let Some(r) = row.as_array() else {
-                    ok = false;
-                    break;
-                };
-                if r.len() != 3 {
-                    ok = false;
-                    break;
-                }
-                for (j, c) in r.iter().enumerate() {
-                    let Some(x) = c.as_f64() else {
-                        ok = false;
-                        break;
-                    };
-                    out[i * 3 + j] = x;
-                }
-            }
-            if ok {
-                return out;
-            }
-        }
-    }
-    boxl_angles_to_edges33(&h.boxl, &h.angles)
-}
-
-fn boxl_angles_to_edges33(boxl: &[f64; 3], angles: &[f64; 3]) -> [f64; 9] {
-    let ortho = angles.iter().all(|&a| a == 0.0 || (a - 90.0).abs() < 1e-9);
-    if ortho {
-        return boxl_to_edges33(boxl);
-    }
-    let deg = |a: f64| a * std::f64::consts::PI / 180.0;
-    let (lx, ly, lz) = (boxl[0], boxl[1], boxl[2]);
-    let (alpha, beta, gamma) = (deg(angles[0]), deg(angles[1]), deg(angles[2]));
-    let ax = lx;
-    let bx = ly * gamma.cos();
-    let by = ly * gamma.sin();
-    let cx = lz * beta.cos();
-    let cy = lz * (alpha.cos() - beta.cos() * gamma.cos()) / gamma.sin();
-    let cz = (lz * lz - cx * cx - cy * cy).max(0.0).sqrt();
-    [ax, 0.0, 0.0, bx, by, 0.0, cx, cy, cz]
 }
 
 fn velocity_time_unit_for(
@@ -432,7 +383,7 @@ mod tests {
         let out = std::fs::read_to_string(&xyz).unwrap();
         assert!(out.contains("pbc=\"F T F\""), "{out}");
         assert!(!out.contains("pbc=\"T T T\""));
-        let e = crate::export_h5md::edges33_from_header(&frames[0].header);
+        let e = edges33_from_header(&frames[0].header);
         assert!(e[3].abs() > 1e-9, "triclinic b_x");
         assert!(out.contains(&format!("{:.10}", e[3])), "{out}");
     }
@@ -725,8 +676,8 @@ mod tests {
         let a = db.collect_h5md(1).unwrap();
         assert_eq!(a.edges.len(), 9);
         assert!(a.edges[3].abs() > 1e-9, "b_x from gamma != 90");
-        let ortho = boxl_to_edges33(&frames[0].header.boxl);
-        assert_ne!(a.edges, ortho.to_vec());
+        let [x, y, z] = frames[0].header.boxl;
+        assert_ne!(a.edges, [x, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, z]);
     }
 
     #[test]
