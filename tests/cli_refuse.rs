@@ -242,7 +242,10 @@ fn shard_init_refuses_dcache_and_pnfs_paths() {
         "/dcache/readcon_test_should_never_exist",
         "/pnfs/readcon_test_should_never_exist",
     ] {
-        let out = bin().args(["shard-init", bad, "--shards", "4"]).output().unwrap();
+        let out = bin()
+            .args(["shard-init", bad, "--shards", "4"])
+            .output()
+            .unwrap();
         assert!(!out.status.success(), "expected failure for {bad}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(

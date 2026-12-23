@@ -7,6 +7,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use heed::types::{Bytes, Str, Unit};
 use heed::{CompactionOption, Database, Env, EnvFlags, EnvOpenOptions, RwTxn};
+use readcon_core::export_xyz::write_frame_extxyz;
 use readcon_core::iterators::ConFrameIterator;
 use readcon_core::types::ConFrame;
 use readcon_core::writer::{ConFrameWriter, FloatFormat};
@@ -14,7 +15,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Clock, SystemClock};
 use crate::error::{Error, Result};
-use crate::export_xyz::write_frame_extxyz;
 use crate::frame_scalars::{
     frame_cell_volume, frame_charge, frame_frame_index, frame_magmom, frame_neb_band,
     frame_neb_bead, frame_pbc_mask, frame_time, frame_timestep, frame_total_mass,

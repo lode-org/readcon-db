@@ -18,10 +18,10 @@ use mpi::collective::SystemOperation;
 use mpi::datatype::{Partition, PartitionMut};
 use mpi::ffi;
 use mpi::traits::*;
+use readcon_core::export_xyz::write_frame_extxyz;
 
 use crate::corpus::ConCorpus;
 use crate::error::{Error, Result};
-use crate::export_xyz::write_frame_extxyz;
 use crate::keys::FrameKey;
 use crate::mpi_ingest::{block_range, collective_pub as collective};
 

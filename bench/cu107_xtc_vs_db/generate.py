@@ -154,16 +154,12 @@ def write_con(path: Path, n_frames: int, seed: dict | None = None) -> dict:
                 "Coordinates of Component 1",
             ]
             for atom, (pos, flag) in enumerate(zip(positions, flags)):
-                lines.append(
-                    f"   {pos[0]!r} {pos[1]!r} {pos[2]!r} {flag} {atom}"
-                )
+                lines.append(f"   {pos[0]!r} {pos[1]!r} {pos[2]!r} {flag} {atom}")
             lines.append("")
             lines.append("Cu")
             lines.append("Forces of Component 1")
             for atom, (force, flag) in enumerate(zip(forces, flags)):
-                lines.append(
-                    f"   {force[0]!r} {force[1]!r} {force[2]!r} {flag} {atom}"
-                )
+                lines.append(f"   {force[0]!r} {force[1]!r} {force[2]!r} {flag} {atom}")
             handle.write("\n".join(lines))
             handle.write("\n")
     return seed
