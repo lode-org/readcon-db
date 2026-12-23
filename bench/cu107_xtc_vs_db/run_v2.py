@@ -199,6 +199,7 @@ def write_csv(path: Path, rows: list[dict]) -> None:
                 "wall_s",
                 "n_frames_selected",
             ],
+            lineterminator="\n",
         )
         writer.writeheader()
         for row in rows:

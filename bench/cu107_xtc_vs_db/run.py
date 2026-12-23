@@ -349,6 +349,7 @@ def write_csv(path: Path, rows: list[dict]) -> None:
         writer = csv.DictWriter(
             handle,
             fieldnames=["route", "cache", "repeat", "wall_s", "n_frames_selected"],
+            lineterminator="\n",
         )
         writer.writeheader()
         for row in rows:
