@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.0] - 2026-12-23
+
+### Breaking changes
+
+- Require readcon-core 0.27.3 or a newer 0.27 release (before: exactly 0.26.0). `ConFrame` and `FrameHeader` are part of the Rust interface, so a caller moves to readcon-core 0.27 with this release. The requirement admits patch releases, so a program that links other users of readcon-core gets one copy of it.
+- Require `readcon>=0.27.3,<0.28` in the Python package (before: `>=0.26,<0.27`).
+- Stamp a frame built in a program at CON major 4 with `con_spec_patch` 6 (before: 4). The stamp is part of the stored text, so the content hash and the canonical identity of such a frame differ from those 0.3.2 gave it, and a search for the new frame does not find one stored by 0.3.2. A frame read from CON text keeps its text and its hashes.
+- Refuse a frame at CON major 4 that names no `units.time` when only an atom after the first carries a velocity, as when the first one does. Such a frame was stored without its velocities.
+
+### Bug Fixes
+
+- Store and export a velocity, force, energy, charge, spin or magnetic moment that only an atom after the first carries. The frame was written without that section.
+
+### Refactoring
+
+- Write extended XYZ with the writer of readcon-core instead of a copy of it. `write_frame_extxyz` and `write_frames_extxyz` keep their names and the bytes they write.
+
 ## [0.3.2] - 2026-12-17
 
 ### Features
@@ -32,6 +49,8 @@
 
 - Synchronized `readcon-core` lockstep pin (`=0.26.0`) and updated GitHub Actions artifact pins.
 ## v0.3.0 - 2026-12-03
+#### Features
+- store one caller-defined JSON object with a trajectory: `set_trajectory_metadata` and `trajectory_metadata` in Rust, C, C++ and Python
 #### Build system
 - require readcon-core 0.25.0
 #### Bug Fixes

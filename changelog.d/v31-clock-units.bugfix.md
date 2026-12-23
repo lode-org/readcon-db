@@ -1,1 +1,0 @@
-Python ingest keeps a pre-3.1 clock on the caller's spec. The clock and the velocities stay in the natural unit `velocity_file_time_unit` assigns, including a `ps` or `fs` label and a clock with no velocities. A v3.1 clock moves into that unit on both `read_con` and a frame list. Major 4 keeps `units.time`.
