@@ -10,7 +10,7 @@ description = "Mmap CON corpus store (LMDB/Heed) with xxHash exact match"
 requires-python = ">=3.10"
 # ArchiveReader and append_trajectory_frames work on readcon objects. The
 # range follows the readcon-core requirement in Cargo.toml.
-dependencies = ["readcon>=0.27.2,<0.28"]
+dependencies = ["readcon>=0.27.3,<0.28"]
 license = { text = "MIT" }
 readme = { file = "../README.md", content-type = "text/markdown" }
 

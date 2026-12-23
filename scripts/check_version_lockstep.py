@@ -27,7 +27,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 # The oldest published writer the tests accept. A patch release may follow it.
 # Atom-id correspondence needs 0.21.0 or newer.
-READCON_CORE_REQUIREMENT = "0.27.2"
+READCON_CORE_REQUIREMENT = "0.27.3"
 
 
 def read(root, rel):

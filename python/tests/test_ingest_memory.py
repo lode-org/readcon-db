@@ -7,6 +7,8 @@ from readcon_db import ConCorpus, unit_conversion_factor
 
 FIXTURE = Path(__file__).resolve().parents[2] / "resources" / "test"
 NATURAL_TIME = "(amu*angstrom^2/eV)^0.5"
+# Patch of the CON 4.0 specification text that readcon 0.27.3 writes to.
+SPEC_PATCH = 6
 
 
 def test_append_trajectory_str(tmp_path):
@@ -156,7 +158,7 @@ def test_pre31_velocities_without_clock(tmp_path):
     header, text, back = _written(tmp_path, [frame])
     assert header["con_spec_version"] == 4
     assert header["con_spec_minor"] == 0
-    assert header["con_spec_patch"] == 4
+    assert header["con_spec_patch"] == SPEC_PATCH
     # Major 4 writes the symbol spelling of the natural unit.
     assert header["units"]["time"] == "(u*Å^2/eV)^0.5"
     assert "time" not in header
@@ -203,7 +205,7 @@ def test_v31_time_unit_round_trip(tmp_path):
     header, text, back = _written(tmp_path, [frame])
     assert header["con_spec_version"] == 4
     assert header["con_spec_minor"] == 1
-    assert header["con_spec_patch"] == 4
+    assert header["con_spec_patch"] == SPEC_PATCH
     assert header["units"]["time"] == "ps"
     assert header["time"] == 12.5
     assert header["timestep"] == 1.25

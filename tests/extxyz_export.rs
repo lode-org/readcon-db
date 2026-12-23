@@ -57,3 +57,33 @@ fn an_exported_file_has_the_layout_of_extended_xyz() {
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
 }
+
+/// A force that only the second of two atoms carries is a column of the
+/// file, zero for the first.
+#[test]
+fn a_force_on_a_later_atom_alone_is_exported() {
+    let mut frame = ConFrameBuilder::new([10.0, 12.0, 15.0], [90.0; 3]);
+    frame.add_atom("Cu", 1.0, 2.0, 3.0, [false; 3], 0, 63.546);
+    frame.add_atom("H", 4.0, 5.0, 6.0, [false; 3], 1, 1.008);
+    let mut frame = frame.build().unwrap();
+    frame.atom_data[1].set_force(Some([0.125, -0.25, 0.5]));
+
+    let dir = tempfile::tempdir().unwrap();
+    let corpus = ConCorpus::open(dir.path().join("corpus")).unwrap();
+    corpus.append_trajectory_frames(1, &[frame], "t").unwrap();
+    let keys = corpus.select(&Select::new()).unwrap();
+    let path = dir.path().join("frames.xyz");
+    assert_eq!(corpus.export_extxyz(&keys, &path, "energy").unwrap(), 1);
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut lines = text.lines().skip(1);
+    let comment = lines.next().unwrap();
+    assert!(comment.contains("forces:R:3"), "{comment}");
+    let forces: Vec<Vec<f64>> = lines
+        .map(|line| {
+            let columns = line.split_whitespace().skip(4);
+            columns.map(|value| value.parse().unwrap()).collect()
+        })
+        .collect();
+    assert_eq!(forces, [[0.0; 3], [0.125, -0.25, 0.5]]);
+}

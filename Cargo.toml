@@ -37,7 +37,7 @@ heed = "0.21"
 # does not register its own global allocator, so the process keeps the
 # system allocator. A direct mimalloc dependency would link another copy
 # without installing it.
-readcon-core = "0.27.2"
+readcon-core = "0.27.3"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
