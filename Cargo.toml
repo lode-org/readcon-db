@@ -29,13 +29,15 @@ mpi = ["dep:mpi"]
 
 [dependencies]
 heed = "0.21"
-# The pinned writer provides exact numeric CON and JSON round trips.
+# Numeric CON and JSON round trips are exact from 0.16.1 on. The requirement
+# admits patch releases, so a program that links other users of readcon-core
+# resolves one copy; Cargo.lock names the version the tests run with.
 # readcon-core 0.24+ installs mimalloc only with `mimalloc-allocator`.
 # A library must not enable that feature. This crate does not, and it
 # does not register its own global allocator, so the process keeps the
 # system allocator. A direct mimalloc dependency would link another copy
 # without installing it.
-readcon-core = "=0.26.0"
+readcon-core = "0.27.2"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

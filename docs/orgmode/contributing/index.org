@@ -40,7 +40,7 @@ pixi lock
 | Documentation    | =ci_docs.yml=                       | push, PR                                 | Locked Sphinx HTML (=pixi.lock=) + assembled site + lychee       |
 | Pages            | =pages.yml=                         | push to main                             | Deploy site + locked Sphinx docs                                 |
 | Lint             | =lint.yml=                          | PR                                       | Conventional commits; version copies match Cargo.toml            |
-| Version lockstep | =scripts/check_version_lockstep.py= | =lint.yml=, =set-version.sh=             | Each copy parsed and compared with Cargo.toml; readcon-core pin  |
+| Version lockstep | =scripts/check_version_lockstep.py= | =lint.yml=, =set-version.sh=             | Each copy parsed, compared with Cargo.toml; readcon-core range   |
 | C/C++ dist       | =ci_cxx.yml=                        | push, PR                                 | CMake/Meson/pkg-config without cbindgen; clib fixture gate       |
 | crates.io        | =crates_publish.yml=                | =v*= tag                                 | =cargo publish --locked=                                         |
 | Python wheels    | =python-wheels.yml=                 | =v*= tag, PR                             | maturin matrix → PyPI                                            |

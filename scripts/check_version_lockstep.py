@@ -5,7 +5,7 @@ Each copy is read with a parser for its format: tomllib for TOML, ast for
 the Sphinx conf.py and Meson's own parser for meson.build. A reformatted
 line, a second version key or a pre-release tag outside the sync pattern
 therefore fails here even when scripts/sync-version.py leaves the file
-alone. The check also requires the exact readcon-core pin.
+alone. The check also reads the readcon-core requirement.
 
 Python 3.11 or newer, standard library only. meson.build is read when the
 mesonbuild package is importable, and the Lint workflow installs it.
@@ -25,9 +25,9 @@ except ImportError:
     mparser = None
 
 ROOT = Path(__file__).resolve().parent.parent
-# The published writer whose CON and JSON round trips the tests rely on.
+# The oldest published writer the tests accept. A patch release may follow it.
 # Atom-id correspondence needs 0.21.0 or newer.
-READCON_CORE_PIN = "=0.26.0"
+READCON_CORE_REQUIREMENT = "0.27.2"
 
 
 def read(root, rel):
@@ -69,8 +69,8 @@ def helper_version(root):
 
 
 def cargo_toml(root, rel, version):
-    pin = load_toml(root, rel)["dependencies"]["readcon-core"]
-    yield "readcon-core pin", pin, READCON_CORE_PIN
+    found = load_toml(root, rel)["dependencies"]["readcon-core"]
+    yield "readcon-core requirement", found, READCON_CORE_REQUIREMENT
 
 
 def helper(root, rel, version):

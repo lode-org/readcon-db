@@ -276,7 +276,7 @@ def _project_int(value: float, bits: int, signed: bool) -> float:
 def _f64_to_f16(value: float) -> int:
     """``half`` 1.8 ``f64_to_f16_fallback``.
 
-    readcon-core 0.26 builds ``half`` without ``use-intrinsics``, so this is
+    readcon-core 0.27 builds ``half`` without ``use-intrinsics``, so this is
     the conversion ``set_f64`` uses. The low 32 mantissa bits are dropped
     before the round, which is not a correctly rounded f64-to-f16.
     """
