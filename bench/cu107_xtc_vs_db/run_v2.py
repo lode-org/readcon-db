@@ -24,7 +24,13 @@ import MDAnalysis as mda
 import numpy as np
 from readcon_db import ConCorpus
 
-from generate import frame_geometry, load_seed, mixed_class, mixed_counts, write_mixed_con
+from generate import (
+    frame_geometry,
+    load_seed,
+    mixed_class,
+    mixed_counts,
+    write_mixed_con,
+)
 from run import (
     FORMULA,
     core_count,
@@ -61,7 +67,9 @@ def groups(n_frames: int) -> dict[int, list[int]]:
     return out
 
 
-def write_xtc_gro(seed: dict, indices: list[int], n_atoms: int, xtc: Path, gro: Path) -> None:
+def write_xtc_gro(
+    seed: dict, indices: list[int], n_atoms: int, xtc: Path, gro: Path
+) -> None:
     universe = mda.Universe.empty(n_atoms, trajectory=True)
     universe.add_TopologyAttr("name", ["Cu"] * n_atoms)
     universe.add_TopologyAttr("resname", ["CU"])
@@ -183,7 +191,14 @@ def write_csv(path: Path, rows: list[dict]) -> None:
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(
             handle,
-            fieldnames=["query", "route", "cache", "repeat", "wall_s", "n_frames_selected"],
+            fieldnames=[
+                "query",
+                "route",
+                "cache",
+                "repeat",
+                "wall_s",
+                "n_frames_selected",
+            ],
         )
         writer.writeheader()
         for row in rows:
@@ -387,12 +402,16 @@ def main() -> None:
             samples_a = [
                 row["wall_s"]
                 for row in rows
-                if row["query"] == query and row["cache"] == cache and row["route"] == "A"
+                if row["query"] == query
+                and row["cache"] == cache
+                and row["route"] == "A"
             ]
             samples_b = [
                 row["wall_s"]
                 for row in rows
-                if row["query"] == query and row["cache"] == cache and row["route"] == "B"
+                if row["query"] == query
+                and row["cache"] == cache
+                and row["route"] == "B"
             ]
             summary["by_query"][query][cache] = {
                 "A": summarize(samples_a),
@@ -400,7 +419,9 @@ def main() -> None:
                 "ratio": ratio_ci(samples_a, samples_b),
             }
     document = {"v1_all_cu107": v1, "v2_mixed": summary, "repro": REPRO}
-    (out / "results.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    (out / "results.json").write_text(
+        json.dumps(document, indent=2) + "\n", encoding="utf-8"
+    )
     print("wrote results", flush=True)
 
 

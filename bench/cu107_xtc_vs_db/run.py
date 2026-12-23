@@ -120,7 +120,9 @@ def git_sha() -> str:
     if not built.is_file():
         raise SystemExit("this checkout has no release build of the extension")
     if _sha256(installed[0]) != _sha256(built):
-        raise SystemExit("imported extension does not match this checkout's release build")
+        raise SystemExit(
+            "imported extension does not match this checkout's release build"
+        )
     dist = installed_dir.parent / "readcon_db-0.2.4.dist-info" / "direct_url.json"
     info = json.loads(dist.read_text(encoding="utf-8"))
     if not info.get("dir_info", {}).get("editable"):
@@ -130,7 +132,9 @@ def git_sha() -> str:
         raise SystemExit("imported readcon_db does not point at a local checkout")
     if Path(url[7:]).resolve() != (ROOT / "python").resolve():
         raise SystemExit("imported readcon_db is not this checkout")
-    when = time.strftime("%Y-%m-%d %H:%M:%S +0000", time.gmtime(installed[0].stat().st_mtime))
+    when = time.strftime(
+        "%Y-%m-%d %H:%M:%S +0000", time.gmtime(installed[0].stat().st_mtime)
+    )
     listed = subprocess.run(
         ["git", "rev-list", "-1", f"--before={when}", "HEAD"],
         cwd=ROOT,
@@ -227,7 +231,9 @@ def route_b(db: ConCorpus) -> tuple[list[int], float]:
     return selected, acc
 
 
-def check_agreement(db: ConCorpus, seed: dict, n_frames: int, gro: Path, xtc: Path) -> dict:
+def check_agreement(
+    db: ConCorpus, seed: dict, n_frames: int, gro: Path, xtc: Path
+) -> dict:
     selected_a, _acc = route_a(gro, xtc)
     keys = db.select(formula=FORMULA, require_forces=True)
     selected_b = [int(frame_idx) for _traj, frame_idx in keys]
@@ -386,9 +392,7 @@ def main() -> None:
     write_xtc_gro(seed, args.frames, xtc_path, gro_path)
     probe = mda.Universe(str(gro_path), str(xtc_path))
     if int(probe.trajectory.n_frames) != args.frames:
-        raise SystemExit(
-            f"xtc frames {probe.trajectory.n_frames} != {args.frames}"
-        )
+        raise SystemExit(f"xtc frames {probe.trajectory.n_frames} != {args.frames}")
     del probe
 
     db = ConCorpus(str(store))
@@ -453,8 +457,16 @@ def main() -> None:
         "by_cache": {},
     }
     for cache in caches:
-        samples_a = [row["wall_s"] for row in rows if row["cache"] == cache and row["route"] == "A"]
-        samples_b = [row["wall_s"] for row in rows if row["cache"] == cache and row["route"] == "B"]
+        samples_a = [
+            row["wall_s"]
+            for row in rows
+            if row["cache"] == cache and row["route"] == "A"
+        ]
+        samples_b = [
+            row["wall_s"]
+            for row in rows
+            if row["cache"] == cache and row["route"] == "B"
+        ]
         summary["by_cache"][cache] = {
             "A": summarize(samples_a),
             "B": summarize(samples_b),
