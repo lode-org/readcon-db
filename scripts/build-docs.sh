@@ -134,3 +134,4 @@ fi
 sphinx-build -W -b html "$OUT" "$ROOT/docs/_build/html"
 mkdir -p "$ROOT/docs/_build/html/rust"
 cp -a "$ROOT/target/doc/." "$ROOT/docs/_build/html/rust/"
+python3 "$ROOT/docs/tools/api_controls.py" "$ROOT/docs/_build/html/rust"
