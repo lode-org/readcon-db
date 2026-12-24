@@ -34,8 +34,8 @@ cargo_prog = find_program('cargo', required: true)
 rustc_prog = find_program('rustc', required: true)
 _py = find_program('python3', 'python')
 _rv = run_command(rustc_prog, '--version', check: true).stdout().strip().split()
-if _rv.length() < 2 or not _rv[1].version_compare('>= 1.88.0')
-    error('readcon-db requires rustc >= 1.88.0')
+if _rv.length() < 2 or not _rv[1].version_compare('>= 1.91.1')
+    error('readcon-db requires rustc >= 1.91.1')
 endif
 
 _rust_sys_deps = []

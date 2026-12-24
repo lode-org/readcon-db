@@ -21,7 +21,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@fb7dfc7c8b9dca345b1e79d24cccb47b5bbd5de6 # 1.91.1
+
+      # scripts/package-cxx.sh packages with cargo 1.88.0, because cargo 1.91.1
+      # reorders package.metadata. 1.91.1 stays the default.
+      - name: Install the toolchain of the cxx packager
+        run: rustup toolchain install 1.88.0 --profile minimal --no-self-update
 
       - name: Install CMake, Meson, Ninja, pkg-config
         run: |
