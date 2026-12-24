@@ -276,3 +276,28 @@ fn cxx_tarball_job_installs_the_packager_toolchain() {
         "{rel} does not install Rust {packager} before scripts/package-cxx.sh"
     );
 }
+
+/// `dtolnay/rust-toolchain` at the commit that installs the library toolchain.
+const LIBRARY_ACTION: &str =
+    "uses: dtolnay/rust-toolchain@fb7dfc7c8b9dca345b1e79d24cccb47b5bbd5de6";
+
+#[test]
+fn docs_jobs_install_the_library_toolchain_before_rustdoc() {
+    let library = cargo_field("rust-version");
+    for rel in [
+        ".github/workflows/ci_docs.yml",
+        ".github/workflows/pages.yml",
+    ] {
+        let steps = workflow_steps(rel);
+        let docs = steps
+            .iter()
+            .position(|step| step.contains("run: pixi r -e docs docbld"))
+            .unwrap_or_else(|| panic!("{rel} does not build the docs"));
+        assert!(
+            steps[..docs].iter().any(|step| {
+                step.contains(LIBRARY_ACTION) && step.contains(&format!(" # {library}\n"))
+            }),
+            "{rel} runs cargo doc in scripts/build-docs.sh without installing Rust {library}"
+        );
+    }
+}
