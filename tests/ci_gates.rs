@@ -51,22 +51,30 @@ fn cxx_dist_job_adds_the_packager_toolchain_before_the_dist_check() {
     let rel = ".github/workflows/ci_cxx.yml";
     let packager = packager_toolchain();
     let library = cargo_field("rust-version");
-    let install =
-        format!("run: rustup toolchain install {packager} --profile minimal --no-self-update");
+    let packager_action = format!(
+        "uses: dtolnay/rust-toolchain@5445741acf05630efa19e221cc588ebe0842b13d # {packager}\n"
+    );
     let steps = workflow_steps(rel);
     let check = steps
         .iter()
         .position(|step| step.contains("run: bash scripts/check-cxx-dist.sh"))
         .unwrap_or_else(|| panic!("{rel} does not run scripts/check-cxx-dist.sh"));
     let before = &steps[..check];
-    assert!(
-        before.iter().any(|step| step.contains(&install)),
-        "{rel} does not install Rust {packager} before scripts/check-cxx-dist.sh"
-    );
-    let default = before
+    let packager_at = before
         .iter()
-        .rfind(|step| step.contains("uses: dtolnay/rust-toolchain@"))
+        .position(|step| step.contains(&packager_action))
+        .unwrap_or_else(|| {
+            panic!("{rel} does not install Rust {packager} with the SHA-pinned action")
+        });
+    let default_at = before
+        .iter()
+        .rposition(|step| step.contains("uses: dtolnay/rust-toolchain@"))
         .unwrap_or_else(|| panic!("{rel} installs no default Rust before the dist check"));
+    assert!(
+        packager_at < default_at,
+        "{rel} must install Rust {packager} before the library toolchain"
+    );
+    let default = &before[default_at];
     assert!(
         default.contains(&format!("# {library}\n")),
         "{rel} must keep Rust {library} as the default toolchain:\n{default}"
@@ -74,6 +82,90 @@ fn cxx_dist_job_adds_the_packager_toolchain_before_the_dist_check() {
     assert!(
         !before.iter().any(|step| step.contains("rustup default")),
         "{rel} changes the default toolchain before scripts/check-cxx-dist.sh"
+    );
+    assert!(
+        !before
+            .iter()
+            .any(|step| step.contains("rustup toolchain install")),
+        "{rel} installs the packager with rustup instead of the SHA-pinned action"
+    );
+}
+
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let start_at = text
+        .find(start)
+        .unwrap_or_else(|| panic!("missing start marker {start:?}"));
+    let rest = &text[start_at..];
+    let end_at = rest
+        .find(end)
+        .unwrap_or_else(|| panic!("missing end marker {end:?} after {start:?}"));
+    &rest[..end_at]
+}
+
+#[test]
+fn manylinux_clib_pins_1_91_1_when_rustc_is_already_present() {
+    let text = read(".github/workflows/c_lib_tarball.yml");
+    let install = between(
+        &text,
+        "if ! command -v rustc >/dev/null 2>&1; then",
+        "bash /io/packager/scripts/package-clib.sh",
+    );
+    assert!(
+        install.contains("else\n") && install.contains("rustup toolchain install 1.91.1"),
+        "the manylinux job keeps the image rustc when one is already installed:\n{install}"
+    );
+    assert!(
+        install.contains("rustup default 1.91.1"),
+        "the manylinux job does not default the existing rustc to 1.91.1"
+    );
+}
+
+#[test]
+fn sdist_maturin_pins_the_library_toolchain() {
+    let text = read(".github/workflows/python-wheels.yml");
+    let body = between(
+        &text,
+        "      - name: Build sdist\n",
+        "      - name: Validate sdist\n",
+    );
+    assert!(
+        body.contains("rust-toolchain: 1.91.1"),
+        "the sdist maturin step has no Rust 1.91.1 pin:\n{body}"
+    );
+}
+
+#[test]
+fn changelog_records_the_1_91_1_requirement() {
+    let text = read("CHANGELOG.md");
+    let unreleased = between(&text, "## [Unreleased]", "## [0.4.0]");
+    assert!(unreleased.contains("1.91.1"), "{unreleased}");
+    assert!(unreleased.contains("1.88.0"), "{unreleased}");
+}
+
+#[test]
+fn workflows_do_not_float_the_library_toolchain() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let mut names: Vec<_> = fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+        .map(|ent| ent.expect("workflow entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "yml"))
+        .collect();
+    names.sort();
+    for path in names {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {name}: {e}"));
+        assert!(!text.contains("# stable\n"), "{name} still installs stable");
+        assert!(
+            !text.contains("rustup toolchain install 1.88.0"),
+            "{name} installs 1.88.0 with rustup"
+        );
+    }
+    assert_eq!(
+        read("scripts/package-cxx.sh")
+            .lines()
+            .find(|line| line.starts_with("export RUSTUP_TOOLCHAIN="))
+            .map(str::trim),
+        Some("export RUSTUP_TOOLCHAIN=1.88.0")
     );
 }
 

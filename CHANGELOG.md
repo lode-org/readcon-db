@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Require Rust 1.91.1 (before: 1.88). The CI, Meson and release toolchains use 1.91.1. The cxx packager uses 1.88.0, because a later cargo changes the slim cxx archive digest.
+
 ## [0.4.0] - 2026-12-23
 
 ### Breaking changes
