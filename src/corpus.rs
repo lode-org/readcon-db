@@ -4227,7 +4227,7 @@ mod tests {
             })
             .unwrap();
         let n2 = db
-            .append_trajectory_frames(10, &[fr.clone()], "mem")
+            .append_trajectory_frames(10, std::slice::from_ref(&fr), "mem")
             .unwrap();
         assert_eq!(n2, 1);
         let mem = db
