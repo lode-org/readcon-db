@@ -7,16 +7,19 @@ from pathlib import Path
 from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from meerkat.sphinx_discoverability import antics_head_tags, snapper_head_tags
 
 PARTIALS = Path(__file__).resolve().parents[1] / "source" / "_templates" / "partials"
 REDIRECT = re.compile(r"""<meta\b[^>]*http-equiv=["']?refresh\b""", re.I)
+ANTICS_TOKEN = "88458903362b447b9d15f3efba48d0f9"
 
 
 def publish(api: Path) -> None:
     templates = Environment(
         loader=FileSystemLoader(PARTIALS), autoescape=True, undefined=StrictUndefined
     )
-    head = templates.get_template("extra-head.html").render()
+    extra_head = templates.get_template("extra-head.html").render()
+    scripts = antics_head_tags(token=ANTICS_TOKEN) + snapper_head_tags(engine="wasm")
     footer = templates.get_template("reader-controls.html")
     pages = 0
     for page in sorted(api.rglob("*.html")):
@@ -25,7 +28,7 @@ def publish(api: Path) -> None:
             continue
         if html.count("</head>") != 1 or html.count("</body>") != 1:
             raise ValueError(f"unexpected API page structure in {page}")
-        if 'class="manual-services"' in html:
+        if 'class="meerkat-services"' in html:
             raise ValueError(f"duplicate reader controls in {page}")
 
         def pathto(asset: str, resource: int, folder: Path = page.parent) -> str:
@@ -34,6 +37,8 @@ def publish(api: Path) -> None:
                 raise ValueError(f"missing Sphinx asset {asset}")
             return quote(Path(os.path.relpath(target, folder)).as_posix())
 
+        style = f'<link rel="stylesheet" href="{pathto("_static/meerkat-services.css", 1)}">\n'
+        head = extra_head + scripts + style
         controls = footer.render(pathto=pathto)
         end = "</main>" if "</main>" in html else "</body>"
         html = html.replace("</head>", head + "</head>", 1)

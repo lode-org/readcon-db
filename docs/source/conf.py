@@ -1,6 +1,9 @@
 import sys
 from pathlib import Path
 
+import meerkat
+from meerkat.sphinx_discoverability import ecosystem_nav_links
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from crate_version import crate_version
 
@@ -22,13 +25,9 @@ extensions = [
     "sphinx.ext.intersphinx",
     "sphinx_copybutton",
     "sphinx_design",
+    "sphinx_sitemap",
+    "meerkat.sphinx_discoverability",
 ]
-try:
-    import sphinx_sitemap  # noqa: F401
-
-    extensions.append("sphinx_sitemap")
-except ImportError:
-    pass
 
 templates_path = ["_templates"]
 exclude_patterns = []
@@ -36,13 +35,19 @@ exclude_patterns = []
 source_suffix = {".rst": "restructuredtext"}
 master_doc = "index"
 
+_MEERKAT_STATIC = str(Path(meerkat.__file__).resolve().parent / "sphinx_site" / "static")
+
 html_theme = "shibuya"
-html_static_path = ["_static"]
+html_static_path = ["_static", _MEERKAT_STATIC]
 html_favicon = "_static/favicon.svg"
 html_title = "readcon-db documentation"
 html_baseurl = "https://lode-org.github.io/readcon-db/"
 sitemap_url_scheme = "{link}"
-html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt"]
+html_extra_path = ["llms.txt", "llms-full.txt"]
+
+meerkat_antics_token = "88458903362b447b9d15f3efba48d0f9"
+meerkat_snapper_enable = True
+meerkat_snapper_engine = "wasm"
 
 html_context = {
     "source_type": "github",
@@ -99,61 +104,7 @@ html_theme_options = {
                 },
             ],
         },
-        {
-            "title": "Ecosystem",
-            "children": [
-                {
-                    "title": "eOn",
-                    "url": "https://eondocs.org",
-                    "summary": "Long-timescale saddle search",
-                },
-                {
-                    "title": "rgpot",
-                    "url": "https://rgpot.rgoswami.me",
-                    "summary": "Potential evaluation",
-                },
-                {
-                    "title": "rgmin",
-                    "url": "https://omnipotentrpc.github.io/rgmin",
-                    "summary": "Geometry optimization",
-                },
-                {
-                    "title": "rgsaddle",
-                    "url": "https://omnipotentrpc.github.io/rgsaddle",
-                    "summary": "Saddle searches",
-                },
-                {
-                    "title": "cpmdc",
-                    "url": "https://cpmdc.rgoswami.me",
-                    "summary": "CPMD frontend",
-                },
-                {
-                    "title": "rgpycrumbs",
-                    "url": "https://rgpycrumbs.rgoswami.me",
-                    "summary": "Python helpers",
-                },
-                {
-                    "title": "minimage",
-                    "url": "https://lode-org.github.io/minimage",
-                    "summary": "Minimum-image distances",
-                },
-                {
-                    "title": "linkcell",
-                    "url": "https://docs.rs/linkcell",
-                    "summary": "Cell lists",
-                },
-                {
-                    "title": "readcon",
-                    "url": "https://lode-org.github.io/readcon-core",
-                    "summary": "CON interchange",
-                },
-                {
-                    "title": "readcon-ops",
-                    "url": "https://github.com/lode-org/readcon-ops",
-                    "summary": "Campaign operations",
-                },
-            ],
-        },
+        ecosystem_nav_links(exclude={"https://lode-org.github.io/readcon-db/"}),
         {"title": "Architecture", "url": "explanation/architecture"},
     ],
 }
@@ -178,5 +129,6 @@ def _edit_org_source(app, pagename, templatename, context, doctree):
 
 
 def setup(app):
+    app.add_css_file("meerkat-services.css")
     app.add_css_file("custom.css")
     app.connect("html-page-context", _edit_org_source)
