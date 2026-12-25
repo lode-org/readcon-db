@@ -35,7 +35,9 @@ exclude_patterns = []
 source_suffix = {".rst": "restructuredtext"}
 master_doc = "index"
 
-_MEERKAT_STATIC = str(Path(meerkat.__file__).resolve().parent / "sphinx_site" / "static")
+_MEERKAT_STATIC = str(
+    Path(meerkat.__file__).resolve().parent / "sphinx_site" / "static"
+)
 
 html_theme = "shibuya"
 html_static_path = ["_static", _MEERKAT_STATIC]
