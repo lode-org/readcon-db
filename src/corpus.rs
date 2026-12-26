@@ -1072,8 +1072,7 @@ impl ConCorpus {
         compress: bool,
     ) -> Result<Vec<PreparedIndexPuts>> {
         let mut out = Vec::with_capacity(frames.len());
-        let mut frame_idx = start_idx;
-        for fr in frames {
+        for (frame_idx, fr) in (start_idx..).zip(frames.iter()) {
             let mut buf = Cursor::new(Vec::new());
             {
                 let mut w = ConFrameWriter::with_float_format(&mut buf, float_format);
@@ -1084,7 +1083,6 @@ impl ConCorpus {
                 .map_err(|e| Error::Message(format!("utf8: {e}")))?;
             let fk = FrameKey { traj_id, frame_idx };
             out.push(Self::build_index_puts(fk, fr, blob, compress)?);
-            frame_idx += 1;
         }
         Ok(out)
     }

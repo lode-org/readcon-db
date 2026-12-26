@@ -131,6 +131,11 @@ fn set_err(h: &mut Handle, e: impl ToString) {
 
 /// Open corpus directory. On success writes opaque handle id to `out_id` (>=0).
 /// Returns RKRDB_OK or error code.
+///
+/// # Safety
+///
+/// `path` must be null or point to a NUL-terminated string valid for this call,
+/// and `out_id` must be null or point to writable storage for a `usize`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_open(path: *const c_char, out_id: *mut usize) -> c_int {
     if path.is_null() || out_id.is_null() {
@@ -159,6 +164,11 @@ pub unsafe extern "C" fn rkrdb_open(path: *const c_char, out_id: *mut usize) -> 
 }
 
 /// Open an existing corpus `MDB_RDONLY`. No mkdir, no write txn.
+///
+/// # Safety
+///
+/// `path` must be null or point to a NUL-terminated string valid for this call,
+/// and `out_id` must be null or point to writable storage for a `usize`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_open_readonly(path: *const c_char, out_id: *mut usize) -> c_int {
     if path.is_null() || out_id.is_null() {
@@ -189,6 +199,10 @@ pub unsafe extern "C" fn rkrdb_open_readonly(path: *const c_char, out_id: *mut u
 /// Pack one frame as RCSO bytes for `MPI_Bcast` on the *caller* communicator.
 /// `buf == NULL` returns the required size. Rank 0 of that comm calls this;
 /// other ranks never open the env.
+///
+/// # Safety
+///
+/// When non-null, `buf` must point to at least `buflen` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_pack_frame(
     id: usize,
@@ -222,6 +236,11 @@ pub unsafe extern "C" fn rkrdb_pack_frame(
 
 /// Pack many frames as one RCSB envelope. `buf == NULL` returns the required size.
 /// Rank 0 of the caller comm packs; others never open the env.
+///
+/// # Safety
+///
+/// When non-null, `traj_ids` and `frame_idxs` must each point to `nkeys`
+/// readable elements, and `buf` (when non-null) must point to `buflen` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_pack_frames(
     id: usize,
@@ -265,6 +284,11 @@ pub unsafe extern "C" fn rkrdb_pack_frames(
 }
 
 /// Number of RCSO blobs in an RCSB envelope. No corpus handle.
+///
+/// # Safety
+///
+/// When non-null, `buf` must point to `buflen` readable bytes and `out_n` must
+/// point to writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_unpack_batch_nframes(
     buf: *const u8,
@@ -285,6 +309,12 @@ pub unsafe extern "C" fn rkrdb_unpack_batch_nframes(
 }
 
 /// Unpack one RCSO item from an RCSB envelope into xyz. No corpus handle.
+///
+/// # Safety
+///
+/// When non-null, `buf` must point to `buflen` readable bytes, `out_xyz` must
+/// point to `3 * capacity_atoms` writable `f64` values, and `out_natoms` must
+/// point to writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_unpack_batch_item(
     buf: *const u8,
@@ -316,6 +346,12 @@ pub unsafe extern "C" fn rkrdb_unpack_batch_item(
 }
 
 /// Unpack RCSO positions (no corpus handle — MPI worker side).
+///
+/// # Safety
+///
+/// When non-null, `buf` must point to `buflen` readable bytes, `out_xyz` must
+/// point to `3 * capacity_atoms` writable `f64` values, and `out_natoms` must
+/// point to writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_unpack_positions(
     buf: *const u8,
@@ -346,8 +382,12 @@ pub unsafe extern "C" fn rkrdb_unpack_positions(
     RKRDB_OK
 }
 
-#[no_mangle]
 /// Drop the corpus handle. The id must not be used again.
+///
+/// # Safety
+///
+/// `id` must not be used by any other thread after closing.
+#[no_mangle]
 pub unsafe extern "C" fn rkrdb_close(id: usize) -> c_int {
     let Ok(mut g) = HANDLES.lock() else {
         return RKRDB_ERR;
@@ -362,6 +402,10 @@ pub unsafe extern "C" fn rkrdb_close(id: usize) -> c_int {
 
 /// Last error message (thread-safe snapshot into caller buffer). Returns bytes written excluding NUL,
 /// or -1 if truncated / null.
+///
+/// # Safety
+///
+/// When non-null, `buf` must point to at least `buflen` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_last_error(id: usize, buf: *mut c_char, buflen: usize) -> c_int {
     if buf.is_null() || buflen == 0 {
@@ -393,6 +437,11 @@ fn parse_units_json(p: *const c_char) -> Result<Option<serde_json::Value>, c_int
 }
 
 /// `units_json` is optional JSON (`{"length":"A","energy":"ev"}`). NULL stamps nothing.
+///
+/// # Safety
+///
+/// `path` and `units_json` must be null or point to NUL-terminated strings valid
+/// for this call, and `out_n_frames` must be null or writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_append_trajectory_units(
     id: usize,
@@ -431,8 +480,13 @@ pub unsafe extern "C" fn rkrdb_append_trajectory_units(
     }
 }
 
-#[no_mangle]
 /// Ingest a UTF-8 CON path as a new trajectory. Writes the committed frame count to `out_nframes`.
+///
+/// # Safety
+///
+/// `path` must be null or point to a NUL-terminated string valid for this call,
+/// and `out_n_frames` must be null or writable storage for a `u32`.
+#[no_mangle]
 pub unsafe extern "C" fn rkrdb_append_trajectory(
     id: usize,
     traj_id: u64,
@@ -443,6 +497,11 @@ pub unsafe extern "C" fn rkrdb_append_trajectory(
 }
 
 /// Ingest CON text. `source` may be NULL (`"memory"`).
+///
+/// # Safety
+///
+/// `text` and `source` must be null or point to NUL-terminated strings valid for
+/// this call, and `out_n_frames` must be null or writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_append_trajectory_str(
     id: usize,
@@ -487,6 +546,11 @@ pub unsafe extern "C" fn rkrdb_append_trajectory_str(
 
 /// Append CON text after the live frame count. `source` may be NULL (`"memory"`).
 /// A span that does not parse writes nothing.
+///
+/// # Safety
+///
+/// `text` and `source` must be null or point to NUL-terminated strings valid for
+/// this call, and `out_n_frames` must be null or writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_extend_trajectory_str(
     id: usize,
@@ -530,6 +594,12 @@ pub unsafe extern "C" fn rkrdb_extend_trajectory_str(
 }
 
 /// Ingest one parsed `RKRConFrame*` from libreadcon_core. Caller keeps the handle.
+///
+/// # Safety
+///
+/// When non-null, `frame` must point to a valid `readcon_core::types::ConFrame`
+/// for this call, `source` must be null or a NUL-terminated string, and
+/// `out_n_frames` must be null or writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_append_trajectory_frame(
     id: usize,
@@ -543,6 +613,12 @@ pub unsafe extern "C" fn rkrdb_append_trajectory_frame(
 
 /// Extend an existing trajectory with one parsed frame, or create it.
 /// Returns the total frame count. Caller retains ownership of the frame.
+///
+/// # Safety
+///
+/// When non-null, `frame` must point to a valid `readcon_core::types::ConFrame`
+/// for this call, `source` must be null or a NUL-terminated string, and
+/// `out_n_frames` must be null or writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_extend_trajectory_frame(
     id: usize,
@@ -601,6 +677,11 @@ unsafe fn ingest_trajectory_frame(
 
 /// Create the trajectory or append frames after the live count.
 /// `units_json` is optional; NULL stamps nothing on the new frames.
+///
+/// # Safety
+///
+/// `path` and `units_json` must be null or point to NUL-terminated strings valid
+/// for this call, and `out_n_frames` must be null or writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_extend_trajectory_units(
     id: usize,
@@ -639,8 +720,13 @@ pub unsafe extern "C" fn rkrdb_extend_trajectory_units(
     }
 }
 
-#[no_mangle]
 /// Append a UTF-8 CON path to an existing trajectory, or create it when it is absent.
+///
+/// # Safety
+///
+/// `path` must be null or point to a NUL-terminated string valid for this call,
+/// and `out_n_frames` must be null or writable storage for a `u32`.
+#[no_mangle]
 pub unsafe extern "C" fn rkrdb_extend_trajectory(
     id: usize,
     traj_id: u64,
@@ -651,6 +737,11 @@ pub unsafe extern "C" fn rkrdb_extend_trajectory(
 }
 
 /// Convert stored numbers and rewrite CON `units` for every frame of `traj_id`.
+///
+/// # Safety
+///
+/// `units_json` must be null or point to a NUL-terminated string valid for this
+/// call, and `out_n_frames` must be null or writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_set_units(
     id: usize,
@@ -687,6 +778,11 @@ pub unsafe extern "C" fn rkrdb_set_units(
 /// Replace the caller-defined metadata object of `traj_id` with
 /// `metadata_json` (a JSON object). `RKRDB_NOT_FOUND` when the trajectory
 /// does not exist. Added in ABI 1.4.
+///
+/// # Safety
+///
+/// `metadata_json` must be null or point to a NUL-terminated string valid for
+/// this call.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_set_trajectory_metadata(
     id: usize,
@@ -729,6 +825,11 @@ pub unsafe extern "C" fn rkrdb_set_trajectory_metadata(
 /// without the NUL, also when `buf` is too small (then `RKRDB_ERR`), so a
 /// caller can size the buffer. `RKRDB_NOT_FOUND` when the trajectory does
 /// not exist or carries no metadata. Added in ABI 1.4.
+///
+/// # Safety
+///
+/// When non-null, `buf` must point to at least `buflen` writable bytes and
+/// `out_len` must point to writable storage for a `usize`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_trajectory_metadata(
     id: usize,
@@ -768,6 +869,10 @@ pub unsafe extern "C" fn rkrdb_trajectory_metadata(
 }
 
 /// Write the frame `units` object as JSON into `buf` (NUL-terminated).
+///
+/// # Safety
+///
+/// When non-null, `buf` must point to at least `buflen` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_frame_units(
     id: usize,
@@ -806,6 +911,10 @@ pub unsafe extern "C" fn rkrdb_frame_units(
 
 /// Select by required symbol (optional) and natoms range (use 0, UINT32_MAX for any).
 /// Results stored internally; use rkrdb_result_count / rkrdb_result_key.
+///
+/// # Safety
+///
+/// `symbol` must be null or point to a NUL-terminated string valid for this call.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_select_basic(
     id: usize,
@@ -846,6 +955,10 @@ pub unsafe extern "C" fn rkrdb_select_basic(
 }
 
 /// Select by exact xxHash3-128 (16 bytes LE).
+///
+/// # Safety
+///
+/// When non-null, `hash16` must point to at least 16 readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_select_hash(id: usize, hash16: *const u8) -> c_int {
     if hash16.is_null() {
@@ -871,6 +984,10 @@ pub unsafe extern "C" fn rkrdb_select_hash(id: usize, hash16: *const u8) -> c_in
 
 /// Metadata / section filters. Pass `use_energy_range=0` to ignore energy bounds.
 /// Flags: bit0=require_forces, bit1=require_velocities, bit2=require_energy.
+///
+/// # Safety
+///
+/// `symbol` must be null or point to a NUL-terminated string valid for this call.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_select_meta(
     id: usize,
@@ -927,6 +1044,11 @@ pub unsafe extern "C" fn rkrdb_select_meta(
 }
 
 /// Rebuild secondary indexes from authoritative frame blobs.
+///
+/// # Safety
+///
+/// `id` must refer to an open handle obtained from `rkrdb_open` or
+/// `rkrdb_open_readonly`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_reindex(id: usize) -> c_int {
     with_handle(id, |h| match h.corpus.reindex() {
@@ -940,6 +1062,11 @@ pub unsafe extern "C" fn rkrdb_reindex(id: usize) -> c_int {
 }
 
 /// Opt-in cook: derive RCSO into `frames_soa` from CON text in `frames` (CON remains authority).
+///
+/// # Safety
+///
+/// `id` must refer to an open handle obtained from `rkrdb_open` or
+/// `rkrdb_open_readonly`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_cook_frame(id: usize, traj_id: u64, frame_idx: u32) -> c_int {
     with_handle(id, |h| {
@@ -958,6 +1085,11 @@ pub unsafe extern "C" fn rkrdb_cook_frame(id: usize, traj_id: u64, frame_idx: u3
 }
 
 /// Drop cooked tier only; CON text and indexes unchanged.
+///
+/// # Safety
+///
+/// `id` must refer to an open handle obtained from `rkrdb_open` or
+/// `rkrdb_open_readonly`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_delete_cooked(id: usize, traj_id: u64, frame_idx: u32) -> c_int {
     with_handle(id, |h| {
@@ -976,6 +1108,11 @@ pub unsafe extern "C" fn rkrdb_delete_cooked(id: usize, traj_id: u64, frame_idx:
 }
 
 /// Returns 1 if valid RCSO present, 0 if missing/corrupt, negative on error.
+///
+/// # Safety
+///
+/// `id` must refer to an open handle obtained from `rkrdb_open` or
+/// `rkrdb_open_readonly`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_has_valid_cooked(id: usize, traj_id: u64, frame_idx: u32) -> c_int {
     with_handle(id, |h| {
@@ -996,6 +1133,11 @@ pub unsafe extern "C" fn rkrdb_has_valid_cooked(id: usize, traj_id: u64, frame_i
 
 /// Prefer cooked positions (no CON parse on hit); else parse CON.
 /// Writes `*out_natoms * 3` doubles into `out_xyz` (row-major N×3). `capacity_atoms` is max N.
+///
+/// # Safety
+///
+/// When non-null, `out_xyz` must point to `3 * capacity_atoms` writable `f64`
+/// values and `out_natoms` must point to writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_get_positions(
     id: usize,
@@ -1042,6 +1184,12 @@ pub unsafe extern "C" fn rkrdb_get_positions(
 }
 
 /// Prefer cooked forces when present; writes N×3 doubles. Sets *out_has_forces 0/1.
+///
+/// # Safety
+///
+/// When non-null, `out_xyz` must point to `3 * capacity_atoms` writable `f64`
+/// values, `out_natoms` to writable storage for a `u32`, and `out_has_forces`
+/// to writable storage for a `u8`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_get_forces(
     id: usize,
@@ -1097,6 +1245,11 @@ pub unsafe extern "C" fn rkrdb_get_forces(
 }
 
 /// Cook every frame that has CON text (`recook_all`).
+///
+/// # Safety
+///
+/// `id` must refer to an open handle obtained from `rkrdb_open` or
+/// `rkrdb_open_readonly`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_recook_all(id: usize) -> c_int {
     with_handle(id, |h| match h.corpus.recook_all() {
@@ -1112,6 +1265,10 @@ pub unsafe extern "C" fn rkrdb_recook_all(id: usize) -> c_int {
 /// Canonical composition formula for a stored frame (same as core `index_proj`).
 /// Writes into `buf` (NUL-terminated). Returns RKRDB_OK, RKRDB_NOT_FOUND, RKRDB_ERR, or buffer size need as positive?
 /// On success returns RKRDB_OK; if buflen too small returns RKRDB_ERR and sets last_error.
+///
+/// # Safety
+///
+/// When non-null, `buf` must point to at least `buflen` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_frame_formula(
     id: usize,
@@ -1152,6 +1309,11 @@ pub unsafe extern "C" fn rkrdb_frame_formula(
 /// Campaign select: composition formula (NUL-terminated, may be null), optional fmax window.
 /// `use_fmax_range` non-zero applies fmax_min/max. Flags: bit0 forces, bit1 velocities, bit2 energy.
 /// Element constraints: pass `elem_sym` + `elem_count` + `elem_exact` (1=exact, 0=min) for one pair (null skips).
+///
+/// # Safety
+///
+/// `symbol`, `formula`, and `elem_sym` must each be null or point to a
+/// NUL-terminated string valid for this call.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_select_campaign(
     id: usize,
@@ -1237,13 +1399,23 @@ pub unsafe extern "C" fn rkrdb_select_campaign(
     .unwrap_or(RKRDB_NULL)
 }
 
-#[no_mangle]
 /// Number of keys from the last select on this handle, or `RKRDB_NULL` when the handle is closed.
+///
+/// # Safety
+///
+/// `id` must refer to an open handle obtained from `rkrdb_open` or
+/// `rkrdb_open_readonly`.
+#[no_mangle]
 pub unsafe extern "C" fn rkrdb_result_count(id: usize) -> c_int {
     with_handle(id, |h| Ok(h.last_keys.len() as c_int)).unwrap_or(RKRDB_NULL)
 }
 
 /// Write traj_id and frame_idx for result index `i` (0-based).
+///
+/// # Safety
+///
+/// When non-null, `out_traj` must point to writable storage for a `u64` and
+/// `out_frame` must point to writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_result_key(
     id: usize,
@@ -1269,6 +1441,10 @@ pub unsafe extern "C" fn rkrdb_result_key(
 }
 
 /// Hash frame blob at key; writes 16 LE bytes to out_hash16.
+///
+/// # Safety
+///
+/// When non-null, `out_hash16` must point to at least 16 writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_frame_hash(
     id: usize,
@@ -1295,6 +1471,10 @@ pub unsafe extern "C" fn rkrdb_frame_hash(
 }
 
 /// Copy frame CON text into buf (NUL-terminated). Returns length excluding NUL, or error code.
+///
+/// # Safety
+///
+/// When non-null, `buf` must point to at least `buflen` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_get_frame_text(
     id: usize,
@@ -1332,6 +1512,12 @@ pub unsafe extern "C" fn rkrdb_get_frame_text(
 ///
 /// The pointer is allocated in this library. Free it with
 /// [`rkrdb_free_frame`]. NULL on error.
+///
+/// # Safety
+///
+/// `id` must refer to an open handle obtained from `rkrdb_open` or
+/// `rkrdb_open_readonly`. Any non-null pointer returned must be freed with
+/// [`rkrdb_free_frame`].
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_get_frame(
     id: usize,
@@ -1425,6 +1611,11 @@ pub unsafe extern "C" fn rkrdb_set_velocity_time_unit(id: usize, unit: *const c_
 }
 
 /// `nframes` and `natoms` for one trajectory's H5MD arrays.
+///
+/// # Safety
+///
+/// When non-null, `out_nframes` and `out_natoms` must each point to writable
+/// storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_h5md_shape(
     id: usize,
@@ -1448,6 +1639,11 @@ pub unsafe extern "C" fn rkrdb_h5md_shape(
 }
 
 /// Row-major `[T][N][3]` dest-Å positions from `collect_h5md`.
+///
+/// # Safety
+///
+/// When non-null, `out` must point to `cap` writable `f64` values, and
+/// `out_nframes` and `out_natoms` must point to writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_h5md_positions(
     id: usize,
@@ -1507,8 +1703,12 @@ unsafe fn h5md_copy_slice(
     }
 }
 
-#[no_mangle]
 /// Copy H5MD box edges for one trajectory. `cap` is the number of `f64` slots in `out`.
+///
+/// # Safety
+///
+/// When non-null, `out` must point to at least `cap` writable `f64` values.
+#[no_mangle]
 pub unsafe extern "C" fn rkrdb_h5md_edges(
     id: usize,
     traj_id: u64,
@@ -1518,8 +1718,12 @@ pub unsafe extern "C" fn rkrdb_h5md_edges(
     h5md_copy_slice(id, traj_id, out, cap, |a| Some(a.edges.as_slice()), "")
 }
 
-#[no_mangle]
 /// Copy H5MD forces for one trajectory. Returns an error when the trajectory has no forces.
+///
+/// # Safety
+///
+/// When non-null, `out` must point to at least `cap` writable `f64` values.
+#[no_mangle]
 pub unsafe extern "C" fn rkrdb_h5md_forces(
     id: usize,
     traj_id: u64,
@@ -1529,8 +1733,12 @@ pub unsafe extern "C" fn rkrdb_h5md_forces(
     h5md_copy_slice(id, traj_id, out, cap, |a| a.forces.as_deref(), "no forces")
 }
 
-#[no_mangle]
 /// Copy H5MD velocities for one trajectory. Returns an error when the trajectory has no velocities.
+///
+/// # Safety
+///
+/// When non-null, `out` must point to at least `cap` writable `f64` values.
+#[no_mangle]
 pub unsafe extern "C" fn rkrdb_h5md_velocities(
     id: usize,
     traj_id: u64,
@@ -1548,6 +1756,11 @@ pub unsafe extern "C" fn rkrdb_h5md_velocities(
 }
 
 /// Integer Z, length `N` (`collect_h5md` species_z).
+///
+/// # Safety
+///
+/// When non-null, `out` must point to `cap` writable `i32` values and
+/// `out_natoms` must point to writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_h5md_species(
     id: usize,
@@ -1575,8 +1788,14 @@ pub unsafe extern "C" fn rkrdb_h5md_species(
     }
 }
 
-#[no_mangle]
 /// Copy one frame's velocities. `out_has_velocities` is 1 when the frame stored them.
+///
+/// # Safety
+///
+/// When non-null, `out_xyz` must point to `3 * capacity_atoms` writable `f64`
+/// values, `out_natoms` to writable storage for a `u32`, and
+/// `out_has_velocities` to writable storage for a `u8`.
+#[no_mangle]
 pub unsafe extern "C" fn rkrdb_get_velocities(
     id: usize,
     traj_id: u64,
@@ -1625,6 +1844,11 @@ pub unsafe extern "C" fn rkrdb_get_velocities(
 }
 
 /// Dest-`ps` times from `collect_h5md` (CON time or `i * timestep`, else index).
+///
+/// # Safety
+///
+/// When non-null, `out` must point to `cap` writable `f64` values and `out_n`
+/// must point to writable storage for a `u32`.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_h5md_times(
     id: usize,
@@ -1653,6 +1877,11 @@ pub unsafe extern "C" fn rkrdb_h5md_times(
 }
 
 /// xxHash3-128 of arbitrary bytes (LE 16 bytes) — for clients hashing off-line blobs.
+///
+/// # Safety
+///
+/// When non-null, `data` must point to `len` readable bytes and `out_hash16`
+/// must point to at least 16 writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn rkrdb_xxh3_128(data: *const u8, len: usize, out_hash16: *mut u8) -> c_int {
     if data.is_null() || out_hash16.is_null() {
