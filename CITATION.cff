@@ -10,9 +10,9 @@ authors:
 license: MIT
 repository-code: "https://github.com/lode-org/readcon-db"
 # [[[cog cog.outl(f'version: {VERSION}') ]]]
-version: 0.4.0
+version: 0.4.1
 # [[[end]]]
-date-released: "2026-12-23"
+date-released: "2026-12-25"
 keywords:
   - CON
   - LMDB
