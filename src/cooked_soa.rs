@@ -130,14 +130,14 @@ impl CookedSoa {
         if &bytes[0..4] != COOKED_MAGIC {
             return Err(Error::Message("cooked SoA bad magic".into()));
         }
-        let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        let version = le_u32(bytes, 4, "cooked SoA truncated header")?;
         if version != COOKED_VERSION {
             return Err(Error::Message(format!(
                 "cooked SoA unsupported version {version}"
             )));
         }
-        let natoms = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
-        let flags = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+        let natoms = le_u32(bytes, 8, "cooked SoA truncated header")?;
+        let flags = le_u32(bytes, 12, "cooked SoA truncated header")?;
         let dtype = bytes[16];
         if dtype != DTYPE_F64 {
             return Err(Error::Message(format!(
@@ -607,6 +607,14 @@ pub fn encode_batch(blobs: &[Vec<u8>]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+fn le_u32(bytes: &[u8], off: usize, msg: &str) -> Result<u32> {
+    let chunk: [u8; 4] = bytes
+        .get(off..off + 4)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| Error::Message(msg.into()))?;
+    Ok(u32::from_le_bytes(chunk))
+}
+
 #[cfg(any(feature = "capi", feature = "python", test))]
 pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
     if bytes.len() < 12 {
@@ -615,20 +623,20 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
     if &bytes[0..4] != BATCH_MAGIC {
         return Err(Error::Message("RCSB bad magic".into()));
     }
-    let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let version = le_u32(bytes, 4, "RCSB truncated header")?;
     if version != BATCH_VERSION {
         return Err(Error::Message(format!(
             "RCSB unsupported version {version}"
         )));
     }
-    let n = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let n = le_u32(bytes, 8, "RCSB truncated header")? as usize;
     let mut off = 12usize;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         if off + 4 > bytes.len() {
             return Err(Error::Message("RCSB truncated length".into()));
         }
-        let ln = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) as usize;
+        let ln = le_u32(bytes, off, "RCSB truncated length")? as usize;
         off += 4;
         if off + ln > bytes.len() {
             return Err(Error::Message("RCSB truncated blob".into()));
@@ -641,17 +649,15 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
 
 fn read_vec3_block(bytes: &[u8], n: usize) -> Result<Vec<[f64; 3]>> {
     let mut out = Vec::with_capacity(n);
-    let mut i = 0;
+    let mut slice = bytes;
     for _ in 0..n {
         let mut row = [0.0f64; 3];
         for slot in &mut row {
-            let start = i;
-            let end = start + 8;
-            if end > bytes.len() {
-                return Err(Error::Message("cooked SoA short block".into()));
-            }
-            *slot = f64::from_le_bytes(bytes[start..end].try_into().unwrap());
-            i = end;
+            let (chunk, rest) = slice
+                .split_first_chunk::<8>()
+                .ok_or_else(|| Error::Message("cooked SoA short block".into()))?;
+            *slot = f64::from_le_bytes(*chunk);
+            slice = rest;
         }
         out.push(row);
     }

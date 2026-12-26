@@ -185,11 +185,14 @@ fn encode_redirect(head: u32, slot: u32) -> Vec<u8> {
 }
 
 fn parse_redirect(stored: &[u8]) -> Result<(u32, u32)> {
+    let Some(arr) = stored.first_chunk::<REDIR_LEN>() else {
+        return Err(Error::Message("corrupt frame value".into()));
+    };
     if stored.len() != REDIR_LEN {
         return Err(Error::Message("corrupt frame value".into()));
     }
-    let head = u32::from_le_bytes(stored[2..6].try_into().unwrap());
-    let slot = u32::from_le_bytes(stored[6..10].try_into().unwrap());
+    let head = u32::from_le_bytes([arr[2], arr[3], arr[4], arr[5]]);
+    let slot = u32::from_le_bytes([arr[6], arr[7], arr[8], arr[9]]);
     if slot == 0 {
         return Err(Error::Message("corrupt frame value".into()));
     }
@@ -197,32 +200,35 @@ fn parse_redirect(stored: &[u8]) -> Result<(u32, u32)> {
 }
 
 fn decode_group(stored: &[u8]) -> Result<Vec<String>> {
+    let Some(hdr) = stored.first_chunk::<6>() else {
+        return Err(Error::Message("corrupt frame value".into()));
+    };
     if stored.len() < 6 + 4 {
         return Err(Error::Message("corrupt frame value".into()));
     }
-    let n = u32::from_le_bytes(stored[2..6].try_into().unwrap()) as usize;
+    let n = u32::from_le_bytes([hdr[2], hdr[3], hdr[4], hdr[5]]) as usize;
     if n < 2 {
         return Err(Error::Message("corrupt frame value".into()));
     }
     let plain = zstd::stream::decode_all(&stored[6..])
         .map_err(|e| Error::Message(format!("corrupt frame value: {e}")))?;
     let mut out = Vec::with_capacity(n);
-    let mut i = 0;
-    while i < plain.len() {
-        if plain.len() - i < 4 {
+    let mut rest = plain.as_slice();
+    while !rest.is_empty() {
+        let (len_bytes, after_len) = rest
+            .split_first_chunk::<4>()
+            .ok_or_else(|| Error::Message("corrupt frame value".into()))?;
+        let len = u32::from_le_bytes(*len_bytes) as usize;
+        if after_len.len() < len {
             return Err(Error::Message("corrupt frame value".into()));
         }
-        let len = u32::from_le_bytes(plain[i..i + 4].try_into().unwrap()) as usize;
-        i += 4;
-        if plain.len() - i < len {
-            return Err(Error::Message("corrupt frame value".into()));
-        }
-        let text = std::str::from_utf8(&plain[i..i + len])
-            .map_err(|_| Error::Message("corrupt frame value".into()))?;
+        let (chunk, next) = after_len.split_at(len);
+        let text =
+            std::str::from_utf8(chunk).map_err(|_| Error::Message("corrupt frame value".into()))?;
         out.push(text.to_owned());
-        i += len;
+        rest = next;
     }
-    if out.len() != n || i != plain.len() {
+    if out.len() != n {
         return Err(Error::Message("corrupt frame value".into()));
     }
     Ok(out)

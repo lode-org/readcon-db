@@ -153,10 +153,9 @@ fn scan_files<C: Communicator>(comm: &C, files: &[(TrajId, PathBuf)]) -> Result<
     } else {
         Ok(Vec::new())
     };
-    let words: Vec<u64> = bcast_result(comm, root)?
-        .chunks_exact(8)
-        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
-        .collect();
+    let raw = bcast_result(comm, root)?;
+    let (chunks, _) = raw.as_chunks::<8>();
+    let words: Vec<u64> = chunks.iter().copied().map(u64::from_le_bytes).collect();
     let mut tabs = Vec::with_capacity(files.len());
     let (mut i, mut g0) = (0usize, 0usize);
     for (t, p) in files {
@@ -457,7 +456,7 @@ fn exchange_batch<C: Communicator>(
                 Ok(_) => Err(Error::Message("MPI ingest failed on another rank".into())),
             };
         }
-        let scounts = planned.expect("plan succeeded on every rank");
+        let scounts = planned?;
         let mut rcounts = vec![0u64; size];
         comm.all_to_all_into(&scounts[..], &mut rcounts[..]);
         let fit = fits_i32(&scounts) && fits_i32(&rcounts);
@@ -504,14 +503,16 @@ fn exchange_batch<C: Communicator>(
                 Ok(_) => Err(Error::Message("MPI ingest failed on another rank".into())),
             };
         }
-        let (sc_i32, rc_i32, sd, rd) = packed.expect("counts fit in i32");
+        let (sc_i32, rc_i32, sd, rd) = packed?;
         // `fits_i32` already required both totals to be <= i32::MAX.
-        let send_len = usize::try_from(scounts.iter().sum::<u64>()).expect("send length fits");
+        let send_len = usize::try_from(scounts.iter().sum::<u64>())
+            .map_err(|_| Error::Message("MPI send length exceeds usize".into()))?;
         let mut send = Vec::with_capacity(1 + send_len);
         for m in &out {
             send.extend_from_slice(m);
         }
-        let rtot = usize::try_from(rcounts.iter().sum::<u64>()).expect("receive length fits");
+        let rtot = usize::try_from(rcounts.iter().sum::<u64>())
+            .map_err(|_| Error::Message("MPI receive length exceeds usize".into()))?;
         let mut recv = vec![0u8; rtot + 1];
         recv.truncate(rtot);
         {
@@ -801,7 +802,11 @@ pub fn append_trajectory_paths_sharded<C: Communicator>(
     } else {
         Ok(Vec::new())
     };
-    let ns = u32::from_le_bytes(bcast_result(comm, r)?[..4].try_into().unwrap());
+    let raw = bcast_result(comm, r)?;
+    let ns_bytes = raw
+        .first_chunk::<4>()
+        .ok_or_else(|| Error::Message("truncated shard-count broadcast".into()))?;
+    let ns = u32::from_le_bytes(*ns_bytes);
     let size = comm.size() as usize;
     let route = move |t: TrajId| {
         let s = ShardedConCorpus::shard_for_traj(t, ns);

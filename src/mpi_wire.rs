@@ -112,12 +112,11 @@ pub(crate) fn push_record(out: &mut Vec<u8>, frame: u64, enc: &[u8], stored: &[u
 }
 
 pub(crate) fn read_u64(buf: &mut &[u8]) -> Result<u64> {
-    if buf.len() < 8 {
-        return Err(Error::Message("truncated MPI frame record".into()));
-    }
-    let (head, rest) = buf.split_at(8);
+    let (head, rest) = buf
+        .split_first_chunk::<8>()
+        .ok_or_else(|| Error::Message("truncated MPI frame record".into()))?;
     *buf = rest;
-    Ok(u64::from_le_bytes(head.try_into().unwrap()))
+    Ok(u64::from_le_bytes(*head))
 }
 
 pub(crate) fn read_bytes<'a>(buf: &mut &'a [u8]) -> Result<&'a [u8]> {

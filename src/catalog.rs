@@ -138,16 +138,14 @@ fn work_key(namespace: &[u8], task: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn take_component<'a>(encoded: &mut &'a [u8], what: &str) -> Result<&'a [u8]> {
-    let len_bytes: [u8; 2] = encoded
-        .get(..2)
-        .ok_or_else(|| Error::Message(format!("corrupt {what}: missing component length")))?
-        .try_into()
-        .expect("slice length checked");
-    let len = u16::from_be_bytes(len_bytes) as usize;
-    let value = encoded
-        .get(2..2 + len)
+    let (len_bytes, tail) = encoded
+        .split_first_chunk::<2>()
+        .ok_or_else(|| Error::Message(format!("corrupt {what}: missing component length")))?;
+    let len = u16::from_be_bytes(*len_bytes) as usize;
+    let value = tail
+        .get(..len)
         .ok_or_else(|| Error::Message(format!("corrupt {what}: truncated component")))?;
-    *encoded = &encoded[2 + len..];
+    *encoded = &tail[len..];
     Ok(value)
 }
 
@@ -260,13 +258,11 @@ fn decode_claim(value: &[u8]) -> Result<(u8, u64, &[u8])> {
             "corrupt work claim: unknown state {state}"
         )));
     }
-    let expiry_bytes: [u8; 8] = rest
-        .get(..8)
-        .ok_or_else(|| Error::Message("corrupt work claim: missing lease expiry".into()))?
-        .try_into()
-        .expect("slice length checked");
-    let expiry_unix_ms = u64::from_be_bytes(expiry_bytes);
-    rest = &rest[8..];
+    let (expiry_bytes, after_expiry) = rest
+        .split_first_chunk::<8>()
+        .ok_or_else(|| Error::Message("corrupt work claim: missing lease expiry".into()))?;
+    let expiry_unix_ms = u64::from_be_bytes(*expiry_bytes);
+    rest = after_expiry;
     let owner = take_component(&mut rest, "work claim")?;
     if !rest.is_empty() {
         return Err(Error::Message("corrupt work claim: trailing bytes".into()));

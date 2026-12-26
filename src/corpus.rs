@@ -2954,12 +2954,16 @@ impl ConCorpus {
                         for (i, path) in paths.iter().enumerate().take(hi).skip(lo) {
                             let tid = start_traj_id + i as u64;
                             let row = Self::prepare_path(tid, path, units.as_ref(), compress);
-                            prepared_slots.lock().unwrap()[i] = row;
+                            prepared_slots
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)[i] = row;
                         }
                     });
                 }
             });
-            prepared = prepared_slots.into_inner().unwrap();
+            prepared = prepared_slots
+                .into_inner()
+                .map_err(|_| Error::Message("parallel ingest mutex poisoned".into()))?;
         }
         let mut out = Vec::with_capacity(n);
         for (i, row) in prepared.into_iter().enumerate() {
@@ -3426,8 +3430,16 @@ impl<'a> IngestSession<'a> {
                 self.0 = b;
                 Ok(a)
             }
+            fn take_array<const N: usize>(&mut self) -> Result<[u8; N]> {
+                let (head, tail) = self
+                    .0
+                    .split_first_chunk::<N>()
+                    .ok_or_else(|| Error::Message("truncated MPI frame record".into()))?;
+                self.0 = tail;
+                Ok(*head)
+            }
             fn u32(&mut self) -> Result<usize> {
-                Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()) as usize)
+                Ok(u32::from_le_bytes(self.take_array::<4>()?) as usize)
             }
             fn list(&mut self) -> Result<Vec<Vec<u8>>> {
                 let n = self.u32()?;
@@ -3452,8 +3464,8 @@ impl<'a> IngestSession<'a> {
             .into_iter()
             .map(|(fk, enc, stored)| {
                 let mut r = Rd(&enc);
-                let hash: [u8; 16] = r.take(16)?.try_into().unwrap();
-                let natoms_k: [u8; 16] = r.take(16)?.try_into().unwrap();
+                let hash = r.take_array::<16>()?;
+                let natoms_k = r.take_array::<16>()?;
                 Ok(PreparedIndexPuts {
                     fk,
                     stored,

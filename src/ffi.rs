@@ -87,16 +87,16 @@ struct Handle {
 
 static HANDLES: Mutex<Vec<Option<Box<Handle>>>> = Mutex::new(Vec::new());
 
-fn push_handle(h: Handle) -> usize {
-    let mut g = HANDLES.lock().unwrap();
+fn push_handle(h: Handle) -> Result<usize, c_int> {
+    let mut g = HANDLES.lock().map_err(|_| RKRDB_ERR)?;
     for (i, slot) in g.iter_mut().enumerate() {
         if slot.is_none() {
             *slot = Some(Box::new(h));
-            return i;
+            return Ok(i);
         }
     }
     g.push(Some(Box::new(h)));
-    g.len() - 1
+    Ok(g.len() - 1)
 }
 
 /// Brief table lock for bookkeeping only — not held across ingest/select CPU or LMDB work.
@@ -104,23 +104,24 @@ fn with_handle<F, T>(id: usize, f: F) -> Result<T, c_int>
 where
     F: FnOnce(&mut Handle) -> Result<T, c_int>,
 {
-    let mut g = HANDLES.lock().unwrap();
+    let mut g = HANDLES.lock().map_err(|_| RKRDB_ERR)?;
     let slot = g.get_mut(id).ok_or(RKRDB_NULL)?;
     let h = slot.as_mut().ok_or(RKRDB_NULL)?;
     f(h)
 }
 
 fn corpus_arc(id: usize) -> Result<Arc<ConCorpus>, c_int> {
-    let g = HANDLES.lock().unwrap();
+    let g = HANDLES.lock().map_err(|_| RKRDB_ERR)?;
     let slot = g.get(id).ok_or(RKRDB_NULL)?;
     let h = slot.as_ref().ok_or(RKRDB_NULL)?;
     Ok(Arc::clone(&h.corpus))
 }
 
 fn set_err_id(id: usize, e: impl ToString) {
-    let mut g = HANDLES.lock().unwrap();
-    if let Some(Some(h)) = g.get_mut(id) {
-        h.last_error = e.to_string();
+    if let Ok(mut g) = HANDLES.lock() {
+        if let Some(Some(h)) = g.get_mut(id) {
+            h.last_error = e.to_string();
+        }
     }
 }
 
@@ -141,16 +142,18 @@ pub unsafe extern "C" fn rkrdb_open(path: *const c_char, out_id: *mut usize) -> 
         Err(_) => return RKRDB_ERR,
     };
     match ConCorpus::open(path) {
-        Ok(corpus) => {
-            let id = push_handle(Handle {
-                corpus: Arc::new(corpus),
-                last_keys: Vec::new(),
-                last_error: String::new(),
-                velocity_time_unit: None,
-            });
-            unsafe { *out_id = id };
-            RKRDB_OK
-        }
+        Ok(corpus) => match push_handle(Handle {
+            corpus: Arc::new(corpus),
+            last_keys: Vec::new(),
+            last_error: String::new(),
+            velocity_time_unit: None,
+        }) {
+            Ok(id) => {
+                unsafe { *out_id = id };
+                RKRDB_OK
+            }
+            Err(code) => code,
+        },
         Err(_) => RKRDB_ERR,
     }
 }
@@ -167,16 +170,18 @@ pub unsafe extern "C" fn rkrdb_open_readonly(path: *const c_char, out_id: *mut u
         Err(_) => return RKRDB_ERR,
     };
     match ConCorpus::open_readonly(path) {
-        Ok(corpus) => {
-            let id = push_handle(Handle {
-                corpus: Arc::new(corpus),
-                last_keys: Vec::new(),
-                last_error: String::new(),
-                velocity_time_unit: None,
-            });
-            unsafe { *out_id = id };
-            RKRDB_OK
-        }
+        Ok(corpus) => match push_handle(Handle {
+            corpus: Arc::new(corpus),
+            last_keys: Vec::new(),
+            last_error: String::new(),
+            velocity_time_unit: None,
+        }) {
+            Ok(id) => {
+                unsafe { *out_id = id };
+                RKRDB_OK
+            }
+            Err(code) => code,
+        },
         Err(_) => RKRDB_ERR,
     }
 }
@@ -344,7 +349,9 @@ pub unsafe extern "C" fn rkrdb_unpack_positions(
 #[no_mangle]
 /// Drop the corpus handle. The id must not be used again.
 pub unsafe extern "C" fn rkrdb_close(id: usize) -> c_int {
-    let mut g = HANDLES.lock().unwrap();
+    let Ok(mut g) = HANDLES.lock() else {
+        return RKRDB_ERR;
+    };
     if let Some(slot) = g.get_mut(id) {
         *slot = None;
         RKRDB_OK
@@ -1370,7 +1377,7 @@ fn collect_h5md_handle(
     traj_id: u64,
 ) -> std::result::Result<crate::export_h5md::H5mdArrays, c_int> {
     let (corpus, unit) = {
-        let g = HANDLES.lock().unwrap();
+        let g = HANDLES.lock().map_err(|_| RKRDB_ERR)?;
         let slot = g.get(id).ok_or(RKRDB_NULL)?;
         let h = slot.as_ref().ok_or(RKRDB_NULL)?;
         (Arc::clone(&h.corpus), h.velocity_time_unit.clone())

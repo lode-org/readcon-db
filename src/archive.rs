@@ -277,23 +277,23 @@ mod c_abi {
 
     static ARCHIVES: Mutex<Vec<Option<Box<ObservationArchive>>>> = Mutex::new(Vec::new());
 
-    fn push_archive(a: ObservationArchive) -> usize {
-        let mut g = ARCHIVES.lock().unwrap();
+    fn push_archive(a: ObservationArchive) -> std::result::Result<usize, c_int> {
+        let mut g = ARCHIVES.lock().map_err(|_| RKRDB_ERR)?;
         for (i, slot) in g.iter_mut().enumerate() {
             if slot.is_none() {
                 *slot = Some(Box::new(a));
-                return i;
+                return Ok(i);
             }
         }
         g.push(Some(Box::new(a)));
-        g.len() - 1
+        Ok(g.len() - 1)
     }
 
     fn with_archive<F, T>(id: usize, f: F) -> std::result::Result<T, c_int>
     where
         F: FnOnce(&ObservationArchive) -> std::result::Result<T, c_int>,
     {
-        let g = ARCHIVES.lock().unwrap();
+        let g = ARCHIVES.lock().map_err(|_| RKRDB_ERR)?;
         let slot = g.get(id).ok_or(RKRDB_NULL)?;
         let a = slot.as_ref().ok_or(RKRDB_NULL)?;
         f(a)
@@ -321,10 +321,13 @@ mod c_abi {
         let z = unsafe { std::slice::from_raw_parts(z, natoms as usize) }.to_vec();
         let cell = unsafe { [*cell3, *cell3.add(1), *cell3.add(2)] };
         match ObservationArchive::open(dir, z, cell) {
-            Ok(archive) => {
-                unsafe { *out_id = push_archive(archive) };
-                RKRDB_OK
-            }
+            Ok(archive) => match push_archive(archive) {
+                Ok(id) => {
+                    unsafe { *out_id = id };
+                    RKRDB_OK
+                }
+                Err(code) => code,
+            },
             Err(_) => RKRDB_ERR,
         }
     }
@@ -444,7 +447,9 @@ mod c_abi {
     /// Drain the writer, close the corpus, release the handle.
     #[no_mangle]
     pub unsafe extern "C" fn rkrdb_archive_close(id: usize) -> c_int {
-        let mut g = ARCHIVES.lock().unwrap();
+        let Ok(mut g) = ARCHIVES.lock() else {
+            return RKRDB_ERR;
+        };
         match g.get_mut(id) {
             Some(slot) => {
                 *slot = None;

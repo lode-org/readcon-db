@@ -149,11 +149,12 @@ impl ShardedConCorpus {
             )));
         }
         let i = shard_id as usize;
-        if self.shards[i].is_none() {
-            let p = self.shard_path(shard_id);
-            self.shards[i] = Some(ConCorpus::open(p)?);
+        if let Some(ref corpus) = self.shards[i] {
+            return Ok(corpus);
         }
-        Ok(self.shards[i].as_ref().unwrap())
+        let p = self.shard_path(shard_id);
+        let corpus = ConCorpus::open(p)?;
+        Ok(self.shards[i].insert(corpus))
     }
 
     /// Open only the shard for `traj_id` (HPC rank typically owns one shard).
