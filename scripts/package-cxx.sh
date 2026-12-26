@@ -35,6 +35,12 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 DEST="${TMP_DIR}/${ARCHIVE_NAME}"
 mkdir -p "$DEST"/{cmake,include,src,scripts}
 
+# cargo package rewrites [package.metadata] in an order that changed
+# after Rust 1.88, and that Cargo.toml is inside the cxx archive.
+# Stay on 1.88.0. The crate needs rustc 1.91.1, and cargo package
+# --no-verify below does not compile it.
+export RUSTUP_TOOLCHAIN=1.88.0
+
 cd "$ROOT_DIR"
 cargo package --allow-dirty --no-verify --package readcon-db
 CRATE_TAR="$(ls -1 "$ROOT_DIR"/target/package/readcon-db-"${VERSION}".crate)"

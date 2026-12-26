@@ -10,5 +10,6 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 # First version key only: the package's own, not a dependency's.
 sed -i -E "0,/^version = \"[^\"]*\"/s//version = \"$version\"/" Cargo.toml
+cargo update --workspace --offline
 python3 scripts/sync-version.py
 python3 scripts/check_version_lockstep.py

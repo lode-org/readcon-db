@@ -70,7 +70,7 @@ jobs:
             export UCX_TLS=tcp
             mpiexec.mpich -n 2 "$d/csize"
           fi
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@fb7dfc7c8b9dca345b1e79d24cccb47b5bbd5de6 # 1.91.1
       - name: Default build pulls no MPI
         run: cargo tree -e normal --prefix none | grep -E '^mpi(-sys)? ' && exit 1 || true
       - name: Build the ingest check

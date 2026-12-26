@@ -36,7 +36,7 @@ pixi lock
 :END:
 | Workflow         | File                                | Trigger                                  | Purpose                                                          |
 |------------------+-------------------------------------+------------------------------------------+------------------------------------------------------------------|
-| Prek             | =ci_prek.yml=                       | push, PR                                 | =prek run -a=                                                    |
+| Prek             | =policy.yml=                        | push, PR                                 | =prek run -a=                                                    |
 | Documentation    | =ci_docs.yml=                       | push, PR                                 | Locked Sphinx HTML (=pixi.lock=) + assembled site + lychee       |
 | Pages            | =pages.yml=                         | push to main                             | Deploy site + locked Sphinx docs                                 |
 | Lint             | =lint.yml=                          | PR                                       | Conventional commits; version copies match Cargo.toml            |

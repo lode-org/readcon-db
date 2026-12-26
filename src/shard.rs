@@ -153,7 +153,9 @@ impl ShardedConCorpus {
             let p = self.shard_path(shard_id);
             self.shards[i] = Some(ConCorpus::open(p)?);
         }
-        Ok(self.shards[i].as_ref().unwrap())
+        self.shards[i]
+            .as_ref()
+            .ok_or_else(|| Error::Message(format!("shard {shard_id} not opened")))
     }
 
     /// Open only the shard for `traj_id` (HPC rank typically owns one shard).
@@ -1082,7 +1084,7 @@ mod compaction_tests {
         let dest = dir.path().join("dest");
         assert_eq!(ShardedConCorpus::drain_to(&node, &dest).unwrap(), 1);
         let joined = dir.path().join("joined");
-        join_drained_roots(&[dest.clone()], &joined).unwrap();
+        join_drained_roots(std::slice::from_ref(&dest), &joined).unwrap();
         let err = join_drained_roots(&[dest], &joined).unwrap_err();
         assert!(
             err.to_string().contains("join-drained dest exists"),

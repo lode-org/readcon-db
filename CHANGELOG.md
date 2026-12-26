@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.1] - 2026-12-25
+
+### Changed
+
+- Require Rust 1.91.1 (before: 1.88). The CI, Meson and release toolchains use 1.91.1. The cxx packager uses 1.88.0, because a later cargo changes the slim cxx archive digest.
+
+### Bug Fixes
+
+- Replace production `unwrap` and `expect` calls with explicit error handling and resolve shard borrow conflict.
+- Document C ABI safety contracts in `src/ffi.rs` and fix clippy lints in `src/corpus.rs` and `src/bin/readcon-db.rs`.
+
+### Build system
+
+- Update `pyo3` to 0.29 and refresh workspace lockfiles (`Cargo.lock`, `pixi.lock`).
+- Adopt canonical `meson_cargo_build` helper and shared dependency and lint rules.
+
+### CI
+
+- Pin shared stackhands workflows to `v0.1.0` and follow shared policy checks.
+
 ## [0.4.0] - 2026-12-23
 
 ### Breaking changes

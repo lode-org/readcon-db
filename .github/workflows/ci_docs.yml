@@ -30,6 +30,9 @@ jobs:
       - name: Pandoc for org export
         run: sudo apt-get update && sudo apt-get install -y pandoc
 
+      - name: Install Rust 1.91.1
+        uses: dtolnay/rust-toolchain@fb7dfc7c8b9dca345b1e79d24cccb47b5bbd5de6 # 1.91.1
+
       - name: Sphinx HTML
         run: pixi r -e docs docbld
 

@@ -10,22 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  lint:
-    runs-on: ubuntu-latest
-
-    steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      with:
-        fetch-depth: 0
-
-    - name: Conventional commits check
-      uses: cocogitto/cocogitto-action@c7a74f5406bab86da17da0f0e460a69f8219a68c # v3
-      with:
-        check-latest-tag-only: true
-
-    # large-file-auditor is omitted: this clone already has historical
-    # target/debug blobs above 1M. Rewriting shared history is a separate job.
-
   version:
     runs-on: ubuntu-latest
 

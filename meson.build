@@ -34,8 +34,8 @@ cargo_prog = find_program('cargo', required: true)
 rustc_prog = find_program('rustc', required: true)
 _py = find_program('python3', 'python')
 _rv = run_command(rustc_prog, '--version', check: true).stdout().strip().split()
-if _rv.length() < 2 or not _rv[1].version_compare('>= 1.88.0')
-    error('readcon-db requires rustc >= 1.88.0')
+if _rv.length() < 2 or not _rv[1].version_compare('>= 1.91.1')
+    error('readcon-db requires rustc >= 1.91.1')
 endif
 
 _rust_sys_deps = []
@@ -82,15 +82,16 @@ readcon_cargo = custom_target(
     command: [
         _py,
         files('scripts/meson_cargo_build.py'),
-        cargo_prog.full_path(),
-        _msproot,
-        _mbproot / 'cargo-target',
-        _profile,
-        _cargo_shared,
-        _cargo_static,
-        '@OUTPUT0@',
-        '@OUTPUT1@',
-        get_option('cargo_features'),
+        '--cargo', cargo_prog.full_path(),
+        '--src-root', _msproot,
+        '--target-dir', _mbproot / 'cargo-target',
+        '--profile', _profile,
+        '--features', 'capi',
+        '--extra-features', get_option('cargo_features'),
+        '--shared-name', _cargo_shared,
+        '--static-name', _cargo_static,
+        '--out-shared', '@OUTPUT0@',
+        '--out-static', '@OUTPUT1@',
     ],
     build_by_default: true,
     install: true,

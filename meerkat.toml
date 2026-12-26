@@ -1,0 +1,20 @@
+schema_version = 1
+
+[project]
+name = "readcon-db"
+slug = "readcon-db"
+docs_url = "https://lode-org.github.io/readcon-db/"
+repo = "lode-org/readcon-db"
+
+[registries]
+crates = ["readcon-db"]
+pypi = ["readcon-db"]
+
+[antics]
+mode = "share"
+site_token = "88458903362b447b9d15f3efba48d0f9"
+share_token = "3dfaa76a-7a3c-436b-aa52-d85c927814b7"
+domain = "lode-org.github.io/readcon-db"
+dashboard_url = "https://antics.turtletech.us/share/3dfaa76a-7a3c-436b-aa52-d85c927814b7"
+period = "30d"
+embed = false

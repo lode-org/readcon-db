@@ -1072,8 +1072,7 @@ impl ConCorpus {
         compress: bool,
     ) -> Result<Vec<PreparedIndexPuts>> {
         let mut out = Vec::with_capacity(frames.len());
-        let mut frame_idx = start_idx;
-        for fr in frames {
+        for (frame_idx, fr) in (start_idx..).zip(frames.iter()) {
             let mut buf = Cursor::new(Vec::new());
             {
                 let mut w = ConFrameWriter::with_float_format(&mut buf, float_format);
@@ -1084,7 +1083,6 @@ impl ConCorpus {
                 .map_err(|e| Error::Message(format!("utf8: {e}")))?;
             let fk = FrameKey { traj_id, frame_idx };
             out.push(Self::build_index_puts(fk, fr, blob, compress)?);
-            frame_idx += 1;
         }
         Ok(out)
     }
@@ -2954,12 +2952,16 @@ impl ConCorpus {
                         for (i, path) in paths.iter().enumerate().take(hi).skip(lo) {
                             let tid = start_traj_id + i as u64;
                             let row = Self::prepare_path(tid, path, units.as_ref(), compress);
-                            prepared_slots.lock().unwrap()[i] = row;
+                            prepared_slots
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)[i] = row;
                         }
                     });
                 }
             });
-            prepared = prepared_slots.into_inner().unwrap();
+            prepared = prepared_slots
+                .into_inner()
+                .map_err(|_| Error::Message("parallel ingest mutex poisoned".into()))?;
         }
         let mut out = Vec::with_capacity(n);
         for (i, row) in prepared.into_iter().enumerate() {
@@ -3426,8 +3428,16 @@ impl<'a> IngestSession<'a> {
                 self.0 = b;
                 Ok(a)
             }
+            fn take_array<const N: usize>(&mut self) -> Result<[u8; N]> {
+                let (head, tail) = self
+                    .0
+                    .split_first_chunk::<N>()
+                    .ok_or_else(|| Error::Message("truncated MPI frame record".into()))?;
+                self.0 = tail;
+                Ok(*head)
+            }
             fn u32(&mut self) -> Result<usize> {
-                Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()) as usize)
+                Ok(u32::from_le_bytes(self.take_array::<4>()?) as usize)
             }
             fn list(&mut self) -> Result<Vec<Vec<u8>>> {
                 let n = self.u32()?;
@@ -3452,8 +3462,8 @@ impl<'a> IngestSession<'a> {
             .into_iter()
             .map(|(fk, enc, stored)| {
                 let mut r = Rd(&enc);
-                let hash: [u8; 16] = r.take(16)?.try_into().unwrap();
-                let natoms_k: [u8; 16] = r.take(16)?.try_into().unwrap();
+                let hash = r.take_array::<16>()?;
+                let natoms_k = r.take_array::<16>()?;
                 Ok(PreparedIndexPuts {
                     fk,
                     stored,
@@ -4227,7 +4237,7 @@ mod tests {
             })
             .unwrap();
         let n2 = db
-            .append_trajectory_frames(10, &[fr.clone()], "mem")
+            .append_trajectory_frames(10, std::slice::from_ref(&fr), "mem")
             .unwrap();
         assert_eq!(n2, 1);
         let mem = db

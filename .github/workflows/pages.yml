@@ -5,8 +5,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: pages
   cancel-in-progress: true
@@ -22,6 +20,8 @@ jobs:
           environments: docs
       - name: Pandoc for org export
         run: sudo apt-get update && sudo apt-get install -y pandoc
+      - name: Install Rust 1.91.1
+        uses: dtolnay/rust-toolchain@fb7dfc7c8b9dca345b1e79d24cccb47b5bbd5de6 # 1.91.1
       - name: Sphinx HTML
         run: pixi r -e docs docbld
       - name: Assemble site
@@ -38,6 +38,10 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

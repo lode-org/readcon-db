@@ -1,13 +1,13 @@
 [package]
 name = "readcon-db"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "Mmap-backed CON frame corpus (Heed/LMDB), xxHash exact match, multi-language FFI"
 license = "MIT"
 repository = "https://github.com/lode-org/readcon-db"
 homepage = "https://lode-org.github.io/readcon-db/"
 documentation = "https://docs.rs/readcon-db"
-rust-version = "1.88"
+rust-version = "1.91.1"
 readme = "README.md"
 keywords = ["con", "trajectory", "lmdb", "mmap", "molecular-dynamics"]
 categories = ["database", "science", "api-bindings"]
@@ -44,7 +44,7 @@ serde_json = "1"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 zstd = { version = "0.13", default-features = false }
 
-pyo3 = { version = "0.28", features = ["extension-module"], optional = true }
+pyo3 = { version = "0.29", features = ["extension-module"], optional = true }
 mpi = { version = "0.8", optional = true, default-features = false }
 
 [dev-dependencies]

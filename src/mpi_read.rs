@@ -37,10 +37,12 @@ fn bcast_keys<C: Communicator>(comm: &C, keys: &[FrameKey]) -> Vec<FrameKey> {
     if n > 0 {
         root.broadcast_into(&mut buf[..]);
     }
-    buf.chunks_exact(12)
+    let (chunks, _) = buf.as_chunks::<12>();
+    chunks
+        .iter()
         .map(|c| FrameKey {
-            traj_id: u64::from_be_bytes(c[..8].try_into().unwrap()),
-            frame_idx: u32::from_be_bytes(c[8..].try_into().unwrap()),
+            traj_id: u64::from_be_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]),
+            frame_idx: u32::from_be_bytes([c[8], c[9], c[10], c[11]]),
         })
         .collect()
 }
