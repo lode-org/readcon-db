@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-labelledby="title desc">
+  <title id="title">readcon-db</title>
+  <desc id="desc">Store CON and convel frames in a memory-mapped database. Select structures by their properties and recover the original frames.</desc>
+  <rect width="1200" height="630" fill="#132137"/>
+  <path d="M712 0h488v630H712z" fill="#b3c6fc"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#faf7ed">
+    <text x="62" y="90" fill="#b3c6fc" font-size="22" font-weight="bold" letter-spacing="4">LODE</text>
+    <text x="56" y="285" font-weight="bold" font-size="82" letter-spacing="-3">readcon-db</text>
+    <text x="61" y="407" font-size="35">Searching collections</text>
+    <text x="61" y="455" font-size="35">of atomic structures</text>
+    <path d="M62 533h585" stroke="#6b7889"/>
+    <text x="62" y="579" font-family="DejaVu Sans Mono, monospace" font-size="20" fill="#b3c6fc">lode-org.github.io/readcon-db</text>
+  </g>
+  <g transform="translate(780 140)">
+    <path d="M13 219l200 -75l124 87l-200 75Z" fill="#b3c6fc" stroke="#132137" stroke-width="5"/>
+    <circle cx="137" cy="213" r="13" fill="#132137"/>
+    <circle cx="186" cy="235" r="10" fill="#fffbef"/>
+    <circle cx="215" cy="189" r="13" fill="#132137"/>
+    <path d="M13 152l200 -75l124 87l-200 75Z" fill="#b3c6fc" stroke="#132137" stroke-width="5"/>
+    <circle cx="137" cy="146" r="13" fill="#132137"/>
+    <circle cx="186" cy="168" r="10" fill="#fffbef"/>
+    <circle cx="215" cy="122" r="13" fill="#132137"/>
+    <path d="M13 85l200 -75l124 87l-200 75Z" fill="#b3c6fc" stroke="#132137" stroke-width="5"/>
+    <circle cx="137" cy="79" r="13" fill="#132137"/>
+    <circle cx="186" cy="101" r="10" fill="#fffbef"/>
+    <circle cx="215" cy="55" r="13" fill="#132137"/>
+
+  </g>
+</svg>

@@ -71,7 +71,7 @@ Report a security problem by email instead, as =SECURITY.md= in the repository d
       Shards, drain, join, compact. One writer per LMDB env.
 
 Site map
-========
+--------
 
 .. toctree::
    :maxdepth: 1
