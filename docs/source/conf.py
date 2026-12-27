@@ -130,7 +130,23 @@ def _edit_org_source(app, pagename, templatename, context, doctree):
         context["page_source_suffix"] = ".org"
 
 
+meerkat_og_image = "_static/preview.png"
+meerkat_og_image_alt = "Searching collections of atomic structures with readcon-db"
+meerkat_site_description = "A database of atomistic structures with a Rust and Python interface."
+
+
+def _manual_intro(app, pagename, templatename, context, doctree):
+    """Use the library description before Meerkat reads the first paragraph."""
+    if pagename == "index":
+        context["meta"] = dict(context.get("meta") or {})
+        context["meta"]["description"] = (
+            "Store and search eOn structures in a memory-mapped database and "
+            "retrieve the original CON and convel frames."
+        )
+
+
 def setup(app):
+    app.connect("html-page-context", _manual_intro, priority=570)
     app.add_css_file("meerkat-services.css")
     app.add_css_file("custom.css")
     app.connect("html-page-context", _edit_org_source)
