@@ -37,10 +37,14 @@ def api_head(html: str, url: str) -> str:
         "og:url": url,
         "og:image": PREVIEW,
         "og:type": "article",
+        "og:image:width": "1200",
+        "og:image:height": "630",
+        "og:image:alt": "Searching collections of atomic structures with readcon-db",
         "twitter:card": "summary_large_image",
         "twitter:title": title,
         "twitter:description": text,
         "twitter:image": PREVIEW,
+        "twitter:image:alt": "Searching collections of atomic structures with readcon-db",
     }.items():
         attr = "name" if field.startswith("twitter:") else "property"
         tags.append(f'<meta {attr}="{field}" content="{escape(value)}">')
@@ -84,7 +88,10 @@ def publish(api: Path) -> None:
             return quote(Path(os.path.relpath(target, folder)).as_posix())
 
         style = f'<link rel="stylesheet" href="{pathto("_static/meerkat-services.css", 1)}">\n'
-        url = BASE + quote(page.relative_to(api.parent).as_posix()).removesuffix("index.html")
+        path = page.relative_to(api.parent).as_posix()
+        if page.name == "index.html":
+            path = path.removesuffix("index.html")
+        url = BASE + quote(path)
         head = extra_head + scripts + style + api_head(html, url)
         controls = footer.render(pathto=pathto)
         end = "</main>" if "</main>" in html else "</body>"

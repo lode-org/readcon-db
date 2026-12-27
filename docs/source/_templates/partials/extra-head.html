@@ -1,26 +1,3 @@
-{% if pagename is defined %}
-{% if pagename in ("search", "genindex", "py-modindex") %}
-  {% include "components/meta-opengraph.html" %}
-{% endif %}
-<meta name="twitter:image" content="{{ (meta.cover or meta.image)|e }}">
-{% if pagename == "index" %}
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="readcon-db documentation">
-<meta name="twitter:image:alt" content="readcon-db documentation">
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "SoftwareSourceCode",
-  "name": "readcon-db",
-  "description": "Store CON and convel frames in a memory-mapped database. Select structures by their properties and recover the original frames.",
-  "url": "https://lode-org.github.io/readcon-db/",
-  "image": "https://lode-org.github.io/readcon-db/_static/preview.png",
-  "codeRepository": "https://github.com/lode-org/readcon-db"
-}
-</script>
-{% endif %}
-{% endif %}
 <meta name="theme-color" content="#00695c" media="(prefers-color-scheme: light)" />
 <meta name="theme-color" content="#004d40" media="(prefers-color-scheme: dark)" />
 <meta name="color-scheme" content="light dark" />

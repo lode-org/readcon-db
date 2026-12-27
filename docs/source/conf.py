@@ -45,7 +45,7 @@ html_favicon = "_static/favicon.svg"
 html_title = "readcon-db documentation"
 html_baseurl = "https://lode-org.github.io/readcon-db/"
 sitemap_url_scheme = "{link}"
-html_extra_path = ["llms.txt", "llms-full.txt", "robots.txt"]
+html_extra_path = ["llms.txt", "llms-full.txt"]
 
 meerkat_antics_token = "88458903362b447b9d15f3efba48d0f9"
 meerkat_snapper_enable = True
@@ -130,35 +130,23 @@ def _edit_org_source(app, pagename, templatename, context, doctree):
         context["page_source_suffix"] = ".org"
 
 
-def _manual_preview(app, pagename, templatename, context, doctree):
-    """Give generated reference pages and the manual a shared preview."""
-    import html
-    import re
+meerkat_og_image = "_static/preview.png"
+meerkat_og_image_alt = "Searching collections of atomic structures with readcon-db"
+meerkat_site_description = "A database of atomistic structures with a Rust and Python interface."
 
-    from docutils import nodes
 
-    meta = dict(context.get("meta") or {})
-    if not meta.get("cover") and not meta.get("image"):
-        meta["cover"] = html_baseurl + "_static/preview.png"
+def _manual_intro(app, pagename, templatename, context, doctree):
+    """Use the library description before Meerkat reads the first paragraph."""
     if pagename == "index":
-        meta["description"] = "Store CON and convel frames in a memory-mapped database. Select structures by their properties and recover the original frames."
-    elif not meta.get("description"):
-        title = context.get("title") or pagename.rsplit("/", 1)[-1]
-        title = html.unescape(re.sub("<[^>]*>", "", title))
-        meta["description"] = f"{title} in the {project} manual."
-        if doctree is not None:
-            for para in doctree.findall(nodes.paragraph):
-                text = " ".join(para.astext().split())
-                if len(text) >= 45:
-                    if len(text) > 160:
-                        text = text[:157].rsplit(" ", 1)[0] + "..."
-                    meta["description"] = text
-                    break
-    context["meta"] = meta
+        context["meta"] = dict(context.get("meta") or {})
+        context["meta"]["description"] = (
+            "Store and search eOn structures in a memory-mapped database and "
+            "retrieve the original CON and convel frames."
+        )
 
 
 def setup(app):
-    app.connect("html-page-context", _manual_preview, priority=620)
+    app.connect("html-page-context", _manual_intro, priority=570)
     app.add_css_file("meerkat-services.css")
     app.add_css_file("custom.css")
     app.connect("html-page-context", _edit_org_source)
