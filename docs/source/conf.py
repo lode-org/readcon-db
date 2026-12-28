@@ -132,7 +132,9 @@ def _edit_org_source(app, pagename, templatename, context, doctree):
 
 meerkat_og_image = "_static/preview.png"
 meerkat_og_image_alt = "Searching collections of atomic structures with readcon-db"
-meerkat_site_description = "A database of atomistic structures with a Rust and Python interface."
+meerkat_site_description = (
+    "A database of atomistic structures with a Rust and Python interface."
+)
 
 
 def _manual_intro(app, pagename, templatename, context, doctree):
