@@ -227,9 +227,9 @@ fn sdist_maturin_pins_the_library_toolchain() {
 #[test]
 fn changelog_records_the_1_91_1_requirement() {
     let text = read("CHANGELOG.md");
-    let unreleased = between(&text, "## [Unreleased]", "## [0.4.0]");
-    assert!(unreleased.contains("1.91.1"), "{unreleased}");
-    assert!(unreleased.contains("1.88.0"), "{unreleased}");
+    let release = between(&text, "## [0.4.1]", "## [0.4.0]");
+    assert!(release.contains("1.91.1"), "{release}");
+    assert!(release.contains("1.88.0"), "{release}");
 }
 
 #[test]
