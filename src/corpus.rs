@@ -3902,6 +3902,73 @@ mod tests {
     }
 
     #[test]
+    fn ingest_keeps_electronvolt_prefix_and_natural_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        for (traj_id, energy) in [(1, "MeV"), (2, "meV")] {
+            db.append_trajectory_path_units(
+                traj_id,
+                fixture("tiny_cuh2.con"),
+                Some(serde_json::json!({
+                    "length": "angstrom",
+                    "energy": energy,
+                    "time": crate::NATURAL_TIME_UNIT
+                })),
+            )
+            .unwrap();
+            let key = FrameKey {
+                traj_id,
+                frame_idx: 0,
+            };
+            let units = db.frame_units(key).unwrap().unwrap();
+            assert_eq!(units["energy"], energy);
+            // Below major 4 the stored label stays ASCII.
+            assert_eq!(units["time"], crate::NATURAL_TIME_UNIT);
+        }
+    }
+
+    /// Existing corpora hold `amu` for a caller's `u`, `Da` or `dalton`.
+    #[test]
+    fn stored_amu_label_equals_dalton_label_in_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let text = fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines[1] =
+            r#"{"con_spec_version":3,"units":{"length":"angstrom","energy":"eV","mass":"amu"}}"#;
+        let old_text = lines.join("\n") + "\n";
+        db.append_trajectory_str(1, &old_text, "old").unwrap();
+        let path = dir.path().join("old.con");
+        fs::write(&path, &old_text).unwrap();
+        db.append_trajectory_path_units(
+            2,
+            &path,
+            Some(serde_json::json!({"length": "angstrom", "energy": "eV", "mass": "u"})),
+        )
+        .unwrap();
+        let frame = |traj_id| {
+            db.get_frame(FrameKey {
+                traj_id,
+                frame_idx: 0,
+            })
+            .unwrap()
+        };
+        let (old, new) = (frame(1), frame(2));
+        assert_eq!(old.header.mass_unit(), "amu");
+        assert_eq!(new.header.mass_unit(), "u");
+        assert_eq!(new.header.masses_per_type, old.header.masses_per_type);
+
+        db.set_trajectory_units(1, serde_json::json!({"mass": "u"}))
+            .unwrap();
+        let relabelled = frame(1);
+        assert_eq!(relabelled.header.mass_unit(), "u");
+        assert_eq!(
+            relabelled.header.masses_per_type,
+            old.header.masses_per_type
+        );
+    }
+
+    #[test]
     fn hash_index_follows_surviving_duplicate_after_unit_change() {
         let dir = tempfile::tempdir().unwrap();
         let db = ConCorpus::open(dir.path()).unwrap();

@@ -1,8 +1,4 @@
-//! Canonical unit spellings (same preferred-atom table as
-//! `readcon_core::units::canonicalize_unit_expression` on core git main).
-//! crates.io `readcon-core` 0.14 has the SI parser but not that symbol,
-//! so this crate keeps the rewrite here. Callers may write `A`, `ev`,
-//! `femtosecond`; metadata stores `angstrom`, `eV`, `fs`.
+//! Unit labels and unit conversion of CON metadata.
 
 #[cfg(any(test, feature = "python"))]
 use std::collections::BTreeMap;
@@ -302,71 +298,10 @@ pub(crate) fn apply_ingested_clock_decision(
     changed
 }
 
-fn preferred_atom(alias: &str) -> Option<&'static str> {
-    Some(match alias.trim().to_ascii_lowercase().as_str() {
-        "a" | "å" | "angstrom" | "ångstrom" => "angstrom",
-        "nm" | "nanometer" | "nanometre" => "nm",
-        "m" | "meter" | "metre" => "m",
-        "bohr" | "a0" => "bohr",
-        "fs" | "femtosecond" | "femtoseconds" => "fs",
-        "ps" | "picosecond" | "picoseconds" => "ps",
-        "ns" | "nanosecond" | "nanoseconds" => "ns",
-        "s" | "sec" | "second" | "seconds" => "s",
-        "ev" => "eV",
-        "mev" => "meV",
-        "hartree" | "ha" => "hartree",
-        "j" | "joule" => "J",
-        "kj" => "kJ",
-        "kcal" => "kcal",
-        "amu" | "u" | "dalton" | "da" => "amu",
-        "kg" | "kilogram" => "kg",
-        "mol" => "mol",
-        _ => return None,
-    })
-}
-
 /// Validate with the SI parser and rewrite aliases to preferred names.
 pub fn canonicalize_unit(expr: &str) -> Result<String> {
-    let trimmed = expr.trim();
-    if trimmed.is_empty() {
-        return Err(Error::Message("empty unit".into()));
-    }
-    readcon_core::units::unit_conversion_factor(trimmed, trimmed)
-        .map_err(|e| Error::Message(e.to_string()))?;
-    let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
-    let mut out = String::new();
-    let bytes = compact.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if matches!(b, b'*' | b'/' | b'(' | b')' | b'^') {
-            if !out.is_empty() && !out.ends_with(' ') && b != b')' && b != b'^' {
-                out.push(' ');
-            }
-            out.push(b as char);
-            if b != b'(' && b != b'^' {
-                out.push(' ');
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'-' || b.is_ascii_digit() || b == b'.' {
-            out.push(b as char);
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < bytes.len() && (bytes[i].is_ascii_alphabetic() || bytes[i] > 127) {
-            i += 1;
-        }
-        if start == i {
-            return Err(Error::Message(format!("bad unit token in '{expr}'")));
-        }
-        let atom = &compact[start..i];
-        let pref = preferred_atom(atom).unwrap_or(atom);
-        out.push_str(pref);
-    }
-    Ok(out.split_whitespace().collect::<Vec<_>>().join(" "))
+    readcon_core::units::canonicalize_unit_expression(expr)
+        .map_err(|e| Error::Message(e.to_string()))
 }
 
 /// Rewrite a units object so aliases become the canonical names stored in CON metadata.
@@ -620,10 +555,17 @@ mod tests {
         assert_eq!(canonicalize_unit("A").unwrap(), "angstrom");
         assert_eq!(canonicalize_unit("ev").unwrap(), "eV");
         assert_eq!(canonicalize_unit("femtosecond").unwrap(), "fs");
+        assert_eq!(canonicalize_unit("a0").unwrap(), "a0");
         assert_eq!(canonicalize_unit("eV/angstrom").unwrap(), "eV / angstrom");
         let u = canonicalize_units_object(serde_json::json!({"time": "femtosecond"})).unwrap();
         assert_eq!(u["time"], "fs");
         assert!(u.get("length").is_none());
+    }
+
+    #[test]
+    fn mega_and_milli_electronvolt_stay_distinct() {
+        assert_eq!(canonicalize_unit("MeV").unwrap(), "MeV");
+        assert_eq!(canonicalize_unit("meV").unwrap(), "meV");
     }
 
     fn load_fixture(name: &str) -> readcon_core::types::ConFrame {

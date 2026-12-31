@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Breaking changes
+
+- Take unit spellings from readcon-core. `u`, `Da` and `dalton` are stored as `u` (before: `amu`), with the same value. A frame stamped with one of these units, or with `MeV`, gets a content hash and a canonical identity that differ from those 0.4.1 gave it, so a search for the new frame does not find one stored by 0.4.1. Stamp `amu` to keep the hashes of 0.4.1.
+- `canonicalize_unit` returns `(u*Å^2/eV)^0.5` for both standard spellings of the natural time unit, `(u*Å^2/eV)^0.5` and `(amu*angstrom^2/eV)^0.5` (before: a spaced form with `amu`), and `angstrom` for `Å` (before: `Å`). The stored labels of these do not change.
+- The natural time unit is no longer recognised when it is stamped as `(M*L^2/E)^0.5`, with or without spaces, where `M` is `u`, `Da` or `dalton`, `L` is `A`, `Å`, `å`, `angstrom` or `Angstrom`, and `E` is `eV` or `ev`. The one exception is `(u*Å^2/eV)^0.5`, which keeps its standard label. The other 29 combinations, such as `(u*angstrom^2/eV)^0.5` and `(Da*Å^2/eV)^0.5`, are stored as `(u * angstrom^2 / eV) ^0.5` (before: a standard spelling), with the same value, another content hash and another canonical identity. On a CON major 4 frame stored this way that has velocities or a clock, H5MD export refuses a `velocity_time_unit` in either standard spelling. Pass a standard spelling when stamping units. `set_units` with one restores the standard label on a frame already stored this way.
+
+### Bug Fixes
+
+- Keep `MeV` as `MeV`. It was stored as `meV`, so energies and forces appended with units in `MeV` read 1e9 times too small. Rows already stored this way are not repaired, and `set_units` converts from the wrong label. Ingest the source files again, with `units`, into a new corpus. `set_units` to `MeV` converted the numbers to `meV` (now: to `MeV`), so rows converted that way are correct.
+- Accept `a0` as a unit label. It was rewritten to `angstrom0`, which append and `set_units` refused.
+
 ## [0.4.1] - 2026-12-25
 
 ### Changed
