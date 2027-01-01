@@ -4,16 +4,16 @@
 :PROPERTIES:
 :CUSTOM_ID: overview
 :END:
-Long-timescale and NEB campaigns produce *corpora*: many trajectories × many frames. Loading every frame as a heap =ConFrame= exhausts RAM; scanning every text file for “Cu and (N < 200)” wastes I/O.
+Long-timescale and NEB campaigns produce *corpora*: many trajectories by many frames. Loading every frame as a heap =ConFrame= exhausts RAM; scanning every text file for "Cu and (N < 200)" wastes I/O.
 
 *readcon-db* is the *corpus store* in the [[https://github.com/lode-org/readcon-core][readcon ecosystem]] (interchange = [[https://github.com/lode-org/readcon-core][readcon-core]] / Python =readcon=). It treats the corpus as an *embedded key-value database*:
 
-1. *mmap* the LMDB environment --- hot pages live in the OS page cache (“disk data in RAM” without a second buffer pool).
-2. *Many readers, one writer* --- analysis threads open read transactions; ingest is serialized.
-3. *Secondary indexes* --- atom counts (=idx_natoms=), symbols (=idx_symbol=), *per-element counts* (=idx_elem_count=), *exact formula* (=idx_formula=, e.g. =Cu:2|H:2=), *finite energy* (=idx_energy=), *fmax* (=idx_fmax= when forces exist), *section flags* (=idx_flags=), *xxHash3-128* (=frame_by_hash=), and optional *topology key* (=idx_topo=, from =seams fingerprint=, the kinetic ART catalogue identity up to relabelling). *Reindex* rebuilds all secondary DBs from authoritative blobs; =idx_topo= rebuilds from stored keys when recorded cutoff/graph/hops/method agree. ASE.db *screening columns* (mass, volume, PBC, time/frame_index/NEB, charge/magmom) are indexed when CON-derivable---see =docs/orgmode/explanation/design.org= matrix. Not a SQL engine; not ASE bookkeeping (=user=, =ctime=, calculator).
-4. *Decode with readcon-core* --- CON semantics never fork; metadata keys such as =energy= and declared =sections= are the same constants as in the CON spec.
+1. *mmap* the LMDB environment: hot pages live in the OS page cache ("disk data in RAM" without a second buffer pool).
+2. *Many readers, one writer*: analysis threads open read transactions; ingest is serialized.
+3. *Secondary indexes*: atom counts (=idx_natoms=), symbols (=idx_symbol=), *per-element counts* (=idx_elem_count=), *exact formula* (=idx_formula=, e.g. =Cu:2|H:2=), *finite energy* (=idx_energy=), *fmax* (=idx_fmax= when forces exist), *section flags* (=idx_flags=), *xxHash3-128* (=frame_by_hash=), and optional *topology key* (=idx_topo=, from =seams fingerprint=, the kinetic ART catalogue identity up to relabelling). *Reindex* rebuilds all secondary DBs from authoritative blobs; =idx_topo= rebuilds from stored keys when recorded cutoff/graph/hops/method agree. ASE.db *screening columns* (mass, volume, PBC, time/frame_index/NEB, charge/magmom) are indexed when CON-derivable (see =docs/orgmode/explanation/design.org= matrix). This is an explicit B-tree store rather than a SQL engine or ASE bookkeeping store (=user=, =ctime=, calculator).
+4. *Decode with readcon-core*: CON semantics never fork; metadata keys such as =energy= and declared =sections= are the same constants as in the CON spec.
 
-*Day-to-day path:* CON (or chemfiles→=ConFrame= in core) → ingest CON blobs → =Select= / CLI / =rkrdb_select_meta=. ASE is not on the I/O path; optional =to_ase= is only for calculators.
+*Day-to-day path:* CON (or chemfiles -> =ConFrame= in core) -> ingest CON blobs -> =Select= / CLI / =rkrdb_select_meta=. ASE is not on the I/O path; optional =to_ase= is only for calculators.
 
 Selection is an explicit Rust/=Select= builder (or =rkrdb_select_*= / =rkrdb_select_meta= in C), not SQL. See @@rst::doc:`/explanation/architecture`@@ for the query-cost model.
 

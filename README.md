@@ -6,7 +6,7 @@ Part of the **readcon ecosystem** with [`readcon-core`](https://github.com/lode-
 
 | Crate / package | Role | Docs |
 |-----------------|------|------|
-| **[readcon-core](https://github.com/lode-org/readcon-core)** / **`readcon`** | CON interchange (parse/write/spec v2–v4). **XYZ/PDB/GRO → `ConFrame` via chemfiles** (`read_chemfiles*`), not ASE. Optional `to_ase` only for calculators. | Core README, `docs/orgmode/` |
+| **[readcon-core](https://github.com/lode-org/readcon-core)** / **`readcon`** | CON interchange (parse/write/spec v2-v4). **XYZ/PDB/GRO to `ConFrame` via chemfiles** (`read_chemfiles*`), not ASE. Optional `to_ase` only for calculators. | Core README, `docs/orgmode/` |
 | **readcon-db** / **`readcon_db`** (this repo) | mmap CON corpus: indexes (natoms, symbols, **energy range**, **forces/velocities/energy flags**), multi-reader, dedup. Blobs are **CON text** decoded with readcon-core. | [docs](https://lode-org.github.io/readcon-db/docs/), [`docs/orgmode/explanation/design.org`](docs/orgmode/explanation/design.org) |
 
 ASE is not on the CON or XYZ read path. Optional `to_ase` is calculator hand-off only.
@@ -56,7 +56,7 @@ maturin develop --release --features python --manifest-path python/pyproject.tom
 use readcon_db::{ConCorpus, Select};
 let db = ConCorpus::open("/tmp/corpus")?;
 db.append_trajectory_path(1, "run.con")?;
-// XYZ in: use readcon-core chemfiles → ConFrame → append (see workflows)
+// XYZ in: use readcon-core chemfiles -> ConFrame -> append (see workflows)
 let keys = db.select(
     &Select::new()
         .require_symbol("Cu")
@@ -76,15 +76,15 @@ let h = db.frame_hash(keys[0])?;
 ./target/release/readcon-db dedup-export /tmp/corpus --symbol Cu -o subset.xyz  # only if a tool demands XYZ on disk
 ```
 
-Foreign trajectories: **`readcon.read_chemfiles("traj.xyz")` → frames → ingest into readcon-db** (chemfiles-enabled build), not `ase.io.read`.
+Foreign trajectories: **`readcon.read_chemfiles("traj.xyz")` -> frames -> ingest into readcon-db** (chemfiles-enabled build), not `ase.io.read`.
 
 Python `append_trajectory_frames` commits 64 frames at a time. `get_frame` returns a `StoredFrame` (`atoms[i]` builds that atom only). Gzip and zstd files are read with `readcon.read_con`, then appended. Python `append_trajectory` and Rust `append_trajectory_path` read UTF-8 and do not decompress. `readcon-db` does not register an `ase.ioformats` entry point. Python `ArchiveReader(path)` opens an observation archive (`observations.rdb`) read-only and returns each stored frame as a `readcon.ConFrame` with its energy and JSON metadata ([`docs/orgmode/reference/python.org`](docs/orgmode/reference/python.org#observation-archives)). Guide: [`docs/orgmode/howto/streaming.org`](docs/orgmode/howto/streaming.org). Upgrade from 0.2.0: [`docs/orgmode/howto/migration.org`](docs/orgmode/howto/migration.org).
 
 ## Design
 
-- **No SQL engine** — explicit indexes + in-process intersection, with **ASE.db-competitive screening fields** (mass, volume, PBC, reserved metadata, charge/magmom; see [design matrix](docs/orgmode/explanation/design.org)).
-- **Decode via readcon-core** — CON semantics never fork.
-- **Metadata indexes** — finite `energy` bins; flags for forces, velocities, energy presence.
+- **No SQL engine**: explicit indexes + in-process intersection, with **ASE.db-competitive screening fields** (mass, volume, PBC, reserved metadata, charge/magmom; see [design matrix](docs/orgmode/explanation/design.org)).
+- **Decode via readcon-core**: CON semantics never fork.
+- **Metadata indexes**: finite `energy` bins; flags for forces, velocities, energy presence.
 - **xxHash3-128** on the CON text. A new `frames` value is `0xFD 0x01` plus one zstd level-1 frame of that UTF-8, written outside the LMDB transaction. An aligned run of 64 frames shares one `0xFD 0x03` zstd frame when that group is shorter than the per-frame values, and the other keys store a `0xFD 0x02` redirect. Untagged UTF-8 still reads as a 0.1.8 span. `readcon-db migrate` rewrites legacy values once and leaves an already packed value unchanged. `--no-compress` on `ingest`, `ingest-dir`, and `shard-ingest` stores the UTF-8. There is no dictionary. Both MPI ingest routes send the stored bytes. The hash is the decompressed text.
 - **Many readers, one writer** (LMDB). Same-frame MPI: rank 0 of the
   **caller communicator** packs RCSO and `MPI_Bcast` on that handle
@@ -92,7 +92,7 @@ Python `append_trajectory_frames` commits 64 frames at a time. `get_frame` retur
   `bcast_packed_frames`). The library never `MPI_Init`s and never names
   the process-wide world communicator; LAMMPS / mpi4py pass the comm they
   already own.
-- **H5MD interchange** — `export_h5md` / `collect_h5md` writes one
+- **H5MD interchange**: `export_h5md` / `collect_h5md` writes one
   `[T][N][3]` trajectory (CON stays authority). Engine dest is Å / ps /
   kJ mol^{-1} Angstrom^{-1}; velocity dest is `Angstrom ps-1`.
   Velocities and the simulation clock use
@@ -105,7 +105,7 @@ Python `append_trajectory_frames` commits 64 frames at a time. `get_frame` retur
   are passed through to that function. They do not replace the unit it
   assigns. Below major 4 they are ignored. At major 4 a different unit
   is an error.
-- **Node-local drain/join** — `shard-ingest` then `drain` to a unique
+- **Node-local drain/join**: `shard-ingest` then `drain` to a unique
   dest (`data.mdb` only, refuse overwrite), then `join-drained`.
   `compact-join` joins one sharded root (`open_existing`). Campaign
   ops: [`docs/orgmode/howto/campaign.org`](docs/orgmode/howto/campaign.org).

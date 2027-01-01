@@ -82,6 +82,6 @@ A coordinate that moved, including one stored a cell away, is a different canoni
 :PROPERTIES:
 :CUSTOM_ID: errors
 :END:
-Duplicate ids, an id present on only one of the two frames, and a symbol mismatch fail with a message that names the =atom_id=. The strict check also names a mass or fixed-mask mismatch. A corpus with frames and an empty canonical index, a count that no longer matches the frame count, or a stored content hash that no longer matches the indexed one, fails with a message that names =index-canonical=.
+Duplicate ids, an id present on only one of the two frames, and a symbol mismatch fail with a message quoting the =atom_id=. The strict check also reports a mass or fixed-mask mismatch. A corpus with frames and an empty canonical index, a count that no longer matches the frame count, or a stored content hash that no longer matches the indexed one, fails with a message pointing to =index-canonical=.
 
 The content hash is unchanged by a successful index. =find_by_hash= and =Select::exact_hash= still mean byte-for-byte CON text.

@@ -62,7 +62,7 @@ maturin develop --release --features python --manifest-path python/pyproject.tom
 :END:
 The C ABI (=rkrdb_*=) is compiled only with the =capi= cargo feature, which is off by default so that Rust consumers do not export unmangled =rkrdb_*= symbols. The CMake and Meson builds, =scripts/package-clib.sh= and the clib tarball enable =capi= for you. A plain =cargo build --features capi=, or =cargo cbuild --features capi= with cargo-c, is needed when you drive cargo yourself. =READCON_DB_CARGO_FEATURES= (CMake) and =-Dcargo_features= (Meson) add features on top of =capi=.
 
-=include/readcon-db.h= is hand-written and shipped. Optional =include/readcon-db-mpi.h= takes the caller's =MPI_Comm= (not linked into the library). CMake FetchContent, Meson wrap, and =pkg-config= do *not* run cbindgen.
+=include/readcon-db.h= is hand-written and included in the repository. Optional =include/readcon-db-mpi.h= takes the caller's =MPI_Comm= (not linked into the library). CMake FetchContent, Meson wrap, and =pkg-config= do *not* run cbindgen.
 
 CMake:
 
@@ -94,7 +94,7 @@ A process that uses both C APIs must link the *shared* objects (=libreadcon_db.s
 :PROPERTIES:
 :CUSTOM_ID: prebuilt-c-abi-no-local-cargo
 :END:
-Unpack =readcon-db-clib-$VERSION-$target.tar.gz= from the GitHub Release, then =export READCON_DB_LIB= / =PKG_CONFIG_PATH=. Attach assets to an already-published tag with Actions → *C ABI library tarball* → ~tag=vX.Y.Z~.
+Unpack =readcon-db-clib-$VERSION-$target.tar.gz= from the GitHub Release, then =export READCON_DB_LIB= / =PKG_CONFIG_PATH=. Attach assets to an already-published tag with Actions -> *C ABI library tarball* -> ~tag=vX.Y.Z~.
 
 #+begin_src sh
 VER={{{readcon-db-version}}}
@@ -114,7 +114,7 @@ The cxx tarball still needs rustc/cargo, and CMake outside Windows. The clib tar
 :PROPERTIES:
 :CUSTOM_ID: fortran
 :END:
-=fortran/ReadConDb= (=bind(C)= against the C ABI). Notes: =fortran/README.md=. Smoke after unpacking the clib prefix:
+=fortran/ReadConDb= (=bind(C)= against the C ABI). Notes: =fortran/README.md=. Smoke test after extracting the clib prefix:
 
 #+begin_src sh
 cd fortran/ReadConDb
