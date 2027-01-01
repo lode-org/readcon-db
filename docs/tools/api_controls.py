@@ -68,7 +68,7 @@ def publish(api: Path) -> None:
     templates = Environment(
         loader=FileSystemLoader(PARTIALS), autoescape=True, undefined=StrictUndefined
     )
-    extra_head = templates.get_template("extra-head.html").render()
+    extra_head_tmpl = templates.get_template("extra-head.html")
     scripts = antics_head_tags(token=ANTICS_TOKEN) + snapper_head_tags(engine="wasm")
     footer = templates.get_template("reader-controls.html")
     urls = []
@@ -87,6 +87,7 @@ def publish(api: Path) -> None:
                 raise ValueError(f"missing Sphinx asset {asset}")
             return quote(Path(os.path.relpath(target, folder)).as_posix())
 
+        extra_head = extra_head_tmpl.render(pathto=pathto)
         style = f'<link rel="stylesheet" href="{pathto("_static/meerkat-services.css", 1)}">\n'
         path = page.relative_to(api.parent).as_posix()
         if page.name == "index.html":
