@@ -30,7 +30,7 @@ extensions = [
 ]
 
 templates_path = ["_templates"]
-exclude_patterns = []
+exclude_patterns = ["_extra"]
 
 source_suffix = {".rst": "restructuredtext"}
 master_doc = "index"
@@ -45,7 +45,7 @@ html_favicon = "_static/favicon.svg"
 html_title = "readcon-db documentation"
 html_baseurl = "https://lode-org.github.io/readcon-db/"
 sitemap_url_scheme = "{link}"
-html_extra_path = ["llms.txt", "llms-full.txt"]
+html_extra_path = ["_extra", "llms.txt", "llms-full.txt"]
 
 meerkat_antics_token = "88458903362b447b9d15f3efba48d0f9"
 meerkat_snapper_enable = True

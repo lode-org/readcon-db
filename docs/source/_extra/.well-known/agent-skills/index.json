@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "readcon-db-docs",
+      "type": "skill-md",
+      "description": "Look up readcon-db memory-mapped CON/convel corpus storage, streaming append, xxHash3 indexing, and Rust/Python/C/Fortran APIs.",
+      "url": "https://lode-org.github.io/readcon-db/.well-known/agent-skills/readcon-db-docs/SKILL.md",
+      "digest": "sha256:12633bdb1a0be8840e29d2ca5a51a668ed53cb71ce8e5bda04b73570581c8652"
+    }
+  ]
+}
