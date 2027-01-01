@@ -1,0 +1,5 @@
+{
+  "projectTitle": "readcon-db",
+  "description": "LMDB-backed trajectory and structure database for ReadCon with Rust, C, Fortran, and Python bindings.",
+  "rules": []
+}
