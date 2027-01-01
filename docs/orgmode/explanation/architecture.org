@@ -10,10 +10,10 @@
 :END:
 | Layer       | Crate                                                                                                             | Role                                                                                     |
 |-------------+-------------------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------------|
-| Interchange | [[https://github.com/lode-org/readcon-core][*readcon-core*]] ([[https://lode-org.github.io/readcon-core/][docs]]) | CON/convel parse/write, chemfiles→=ConFrame=, typed =energy= / =sections=, hourglass ABI |
+| Interchange | [[https://github.com/lode-org/readcon-core][*readcon-core*]] ([[https://lode-org.github.io/readcon-core/][docs]]) | CON/convel parse/write, chemfiles -> =ConFrame=, typed =energy= / =sections=, hourglass ABI |
 | Corpus      | *readcon-db* (this project)                                                                                       | LMDB/Heed store, secondary indexes, xxHash3 dedup, multi-reader selects                  |
 
-Frame *blobs are CON text*; indexes are derived at ingest from the same =ConFrame= readcon-core already built---no second metadata schema.
+Frame *blobs are CON text*; indexes are derived at ingest from the same =ConFrame= readcon-core already built, with no second metadata schema.
 
 ** Environment layout
 :PROPERTIES:
@@ -66,8 +66,8 @@ See @@rst::doc:`/cooked-soa`@@.
 :PROPERTIES:
 :CUSTOM_ID: ingest-path
 :END:
-1. Path / CON text: =ConFrameIterator::next_with_raw_span= for append and for extend of a file or string. In-memory frames and a units stamp use the round-trip writer. An older six-decimal row is left as stored.
-2. *In-memory* =append_trajectory_frames= / =extend_trajectory_frames= for chemfiles → corpus.
+1. Path / CON text: =ConFrameIterator::next_with_raw_span= for append and for extend of a file or string. In-memory frames and explicit unit tags use the round-trip writer. An older six-decimal row is left as stored.
+2. *In-memory* =append_trajectory_frames= / =extend_trajectory_frames= for chemfiles -> corpus.
 3. Parse once for indexes (natoms, symbols, composition, energy, fmax, flags).
 4. Store blob; compute *xxHash3-128*; update secondary B-trees.
 
@@ -92,7 +92,7 @@ Postings lists from secondary DBs are intersected in-process (=BTreeSet=):
 | =topo_key=                                                 | =idx_topo=       | Prefix on topology HEX                 |
 | =natoms_range=                                             | =idx_natoms=     | Ordered scan, early stop               |
 | =energy_range=                                             | =idx_energy=     | Ordered scan on finite energies        |
-| =fmax_range=                                               | =idx_fmax=       | Ordered scan (no forces ⇒ not indexed) |
+| =fmax_range=                                               | =idx_fmax=       | Ordered scan (no forces => not indexed) |
 | =require_forces= / =require_velocities= / =require_energy= | =idx_flags=      | Prefix walk on flag id                 |
 | traj filter alone                                          | =frames= keys    | Full key scan if no other index        |
 

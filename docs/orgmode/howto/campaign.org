@@ -114,7 +114,7 @@ ConCorpus("/lustre/orion/proj/campaign_single", readonly=True).export_h5md(1, "t
 :PROPERTIES:
 :CUSTOM_ID: units
 :END:
-Stamp units on ingest (=--units= JSON, or C =rkrdb_append_trajectory_units= / Fortran =db_append_units=). Aliases canonicalize (=A= -> =angstrom=). =set_units= converts stored numbers. Below major 4 a time-label change does not rescale the clock or the velocities; append/extend stamp incoming values. CON line-2 =units= is the authority for length and energy. The clock and the velocities follow =velocity_file_time_unit=: below major 4 that is the natural unit =(amu*angstrom^2/eV)^0.5=, with or without =units.time=, and major 4 uses =units.time=. A missing major-4 label is an error when the frame has a clock or velocities. =--velocity-time-unit= is passed through and does not replace that unit.
+Record units on ingest (=--units= JSON, or C =rkrdb_append_trajectory_units= / Fortran =db_append_units=). Aliases canonicalize (=A= -> =angstrom=). =set_units= converts stored numbers. Below major 4 a time-label change does not rescale the clock or the velocities; append and extend tag incoming values. CON line-2 =units= is the authority for length and energy. The clock and the velocities follow =velocity_file_time_unit=: below major 4 that is the natural unit =(amu*angstrom^2/eV)^0.5=, with or without =units.time=, and major 4 uses =units.time=. A missing major-4 label is an error when the frame has a clock or velocities. =--velocity-time-unit= is passed through and does not replace that unit.
 
 ** C / Fortran writers
 :PROPERTIES:

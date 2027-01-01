@@ -52,7 +52,7 @@ python -c "import readcon_db"
 :PROPERTIES:
 :CUSTOM_ID: c-c-fortran
 :END:
-Headers in =include/= are shipped. cbindgen is not required. Full FetchContent / Meson / clib matrix: @@rst::doc:`/howto/install`@@.
+Headers in =include/= are included in the repository. cbindgen is not required. Full FetchContent / Meson / clib matrix: @@rst::doc:`/howto/install`@@.
 
 ** Smoke test
 :PROPERTIES:

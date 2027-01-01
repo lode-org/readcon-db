@@ -65,7 +65,7 @@ readcon-db select <corpus_dir> --topo-key HEX
 readcon-db find-by-topology <corpus_dir> <file.con>
 #+end_src
 
-Missing seams: nonzero exit and a stderr message that names =seams fingerprint=. How-to: @@rst::doc:`/howto/topology`@@.
+Missing seams: nonzero exit and a stderr message naming =seams fingerprint=. How-to: @@rst::doc:`/howto/topology`@@.
 
 ** Atom-id order
 :PROPERTIES:
@@ -96,11 +96,11 @@ ShardedConCorpus::drain_to(src, dest)?;
 join_drained_roots(&[dest_a, dest_b], joined)?;
 #+end_src
 
-=extend_trajectory_str= and =extend_trajectory_path= keep the source spans. =append_trajectory_frames=, =extend_trajectory_frames= and a units-stamped path write with =FloatFormat::RoundTrip=. =append_trajectory_frames_with_float_format= and =extend_trajectory_frames_with_float_format= take the format. An older six-decimal row is not rewritten on open or on a later extend. A resume of the original spelling misses. A resume of the stored spelling hits when that text still parses.
+=extend_trajectory_str= and =extend_trajectory_path= keep the source spans. =append_trajectory_frames=, =extend_trajectory_frames= and a units-tagged path write with =FloatFormat::RoundTrip=. =append_trajectory_frames_with_float_format= and =extend_trajectory_frames_with_float_format= take the format. An older six-decimal row is not rewritten on open or on a later extend. Resuming from the original spelling misses. Resuming from the stored spelling hits when that text still parses.
 
 =ConCorpus::hash_con_text= and =readcon-db hash-file <file.con>= hash the first frame's source span, the bytes =append_trajectory_str= and =extend_trajectory_str= store and hash. The text is not parsed and written back first, so a high-precision file gives the stored hash and =find_by_hash= finds its trajectory.
 
-=set_trajectory_units= converts stored numbers. Below major 4 a time-label change does not rescale the clock or the velocities. Major 4 scales both by =units.time=, and a missing label is an error when the frame has a clock or velocities. =append_trajectory_path_units= and =extend_trajectory_path_units= stamp incoming frames. H5MD velocities are written as =Angstrom ps-1=. The clock and the velocities use =velocity_file_time_unit=: below major 4 that is =(amu*angstrom^2/eV)^0.5=, with or without =units.time=, and major 4 uses =units.time=. =H5mdCollectOpts.velocity_time_unit= is passed through and does not replace that unit.
+=set_trajectory_units= converts stored numbers. Below major 4 a time-label change does not rescale the clock or the velocities. Major 4 scales both by =units.time=, and a missing label is an error when the frame has a clock or velocities. =append_trajectory_path_units= and =extend_trajectory_path_units= tag incoming frames. H5MD velocities are written as =Angstrom ps-1=. The clock and the velocities use =velocity_file_time_unit=: below major 4 that is =(amu*angstrom^2/eV)^0.5=, with or without =units.time=, and major 4 uses =units.time=. =H5mdCollectOpts.velocity_time_unit= is passed through and does not replace that unit.
 
 =set_trajectory_metadata(traj_id, json!({...}))= stores one JSON object that describes a trajectory as a whole (=TrajMeta.metadata=), for example the summary of the run that produced it. Appends keep it. =trajectory_metadata(traj_id)= returns it, =None= when none was set, and =Error::MissingFrame= for =(traj_id, 0)= when the trajectory does not exist. A stored =TrajMeta= without the field reads as before.
 

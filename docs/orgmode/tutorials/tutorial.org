@@ -32,7 +32,7 @@ cargo build --release
 export PATH="$PWD/target/release:$PATH"
 #+end_src
 
-Stay in the =readcon-db= directory for the rest of the lesson, because every input path below starts there.
+Stay in the =readcon-db= directory for the rest of the lesson; every input path below starts there.
 
 ** Ingest three files
 :PROPERTIES:
@@ -149,7 +149,7 @@ $ readcon-db dedup-export tutorial.db --symbol Cu -o copper.xyz
 wrote 3 frames -> copper.xyz
 #+end_src
 
-Under those hashes the five copper frames came out as three, because trajectory 10 repeats trajectory 1 exactly.
+Under those hashes the five copper frames came out as three; trajectory 10 repeats trajectory 1 exactly.
 =copper.xyz= is an extended =xyz= file for tools that read that format.
 
 When you are done, remove the corpus and the export:

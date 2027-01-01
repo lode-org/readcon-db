@@ -1,4 +1,4 @@
-# readcon-db — Full Reference Summary
+# readcon-db: Full Reference Summary
 
 readcon-db (`v0.2.5`) stores deduplicated CON frames and observation archives (`ConCorpus`, `ArchiveReader`, `ObservationArchive`) over LMDB with Rust, C ABI, Fortran, and Python bindings.
 

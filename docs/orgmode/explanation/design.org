@@ -8,7 +8,7 @@
 :PROPERTIES:
 :CUSTOM_ID: problem
 :END:
-=readcon-core= streams and validates CON/convel *files*. NEB and long-timescale campaigns produce *corpora*: (10^{3)--(10}6) frames across many trajectories. Loading every frame as a =ConFrame= exceeds RAM; scanning every file for “all frames with H and Cu and (N<200)” wastes I/O.
+=readcon-core= streams and validates CON/convel *files*. NEB and long-timescale campaigns produce *corpora*: (10^{3)--(10}6) frames across many trajectories. Loading every frame as a =ConFrame= exceeds RAM; scanning every file for "all frames with H and Cu and (N<200)" wastes I/O.
 
 ** Approach
 :PROPERTIES:
@@ -20,7 +20,7 @@ Treat the corpus as an *embedded key-value database* with *hand-built secondary 
 :PROPERTIES:
 :CUSTOM_ID: embedded-multi-process-sota-patterns-what-we-implement
 :END:
-These are standard patterns for *local* high-performance multi-process KV stores (LMDB / Kyoto Cabinet / RocksDB-class embedded engines; Gray & Reuter MVCC lineage)--- *not* distributed cluster consensus (Raft/Paxos), which is out of scope for a workstation campaign corpus.
+These are standard patterns for *local* high-performance multi-process KV stores (LMDB / Kyoto Cabinet / RocksDB-class embedded engines; Gray & Reuter MVCC lineage), rather than distributed cluster consensus (Raft/Paxos), which is out of scope for a workstation campaign corpus.
 
 | Pattern                                   | Chemistry-store gap (ASE.db / SQLite)   | readcon-db                                                   |
 |-------------------------------------------+-----------------------------------------+--------------------------------------------------------------|
@@ -39,7 +39,7 @@ Cluster / network patterns (*not* implemented): multi-node sharding, Raft leader
 :CUSTOM_ID: why-heedlmdb-not-sql-not-sqlite
 :END:
 - Mmap-first; readers do not copy the whole DB into a heap arena.
-- Concurrent read transactions are first-class.
+- Concurrent read transactions are supported natively.
 - Predictable latency for point lookups and ordered scans.
 - We control indexes (natoms, symbols, energy, composition, fmax, section flags) for exact access patterns of MD post-processing.
 - SQL would invite ad hoc joins that encourage copies and planner variance.
@@ -54,33 +54,33 @@ Cluster / network patterns (*not* implemented): multi-node sharding, Raft leader
 | =idx_symbol=                      | symbol UTF-8 ‖ =0xff= ‖ =FrameKey=                       | =require_symbol=                                           |
 | =idx_elem_count=                  | symbol ‖ =0xff= ‖ BE count ‖ =FrameKey=                  | =element_exact= / =element_min=                            |
 | =idx_formula=                     | canonical =Sym:count\|...= ‖ =0xff= ‖ =FrameKey=         | =exact_composition=                                        |
-| =idx_topo= / =topo_by_frame=      | topology-key utf-8 ‖ =0xff= ‖ =FrameKey=; FrameKey → key | =topo_key=, =find_by_topology_*=                           |
+| =idx_topo= / =topo_by_frame=      | topology-key utf-8 ‖ =0xff= ‖ =FrameKey=; FrameKey -> key | =topo_key=, =find_by_topology_*=                           |
 | =idx_energy=                      | order-preserving BE bits of finite energy ‖ =FrameKey=   | =energy_range=                                             |
 | =idx_fmax=                        | order-preserving max (|F_i|) ‖ =FrameKey= (forces only)  | =fmax_range=                                               |
 | =idx_flags=                       | =flag_id= (u8) ‖ =FrameKey=                              | =require_forces= / =require_velocities= / =require_energy= |
 | =frame_by_hash= / =hash_by_frame= | xxHash3-128                                              | =exact_hash=, dedup                                        |
 
-Formula encoding: sorted non-empty symbols, =Sym:count= joined by =|= (e.g. =Cu:2|H:2=). Finite energies and fmax only; frames without forces never satisfy a finite =fmax_range=.
+Formula encoding: sorted non-empty symbols, =Sym:count= joined by =|= (e.g. =Cu:2|H:2=). Finite energies and fmax only; frames without forces never satisfy a finite =fmax_range=.
 
-*Query cost model:* each predicate materializes a =BTreeSet<FrameKey>= from one index scan (or hash point lookup). Final result is set intersection, then sort + optional =limit=. Cost tracks selective indexes---not full corpus decode. Full-table fallback only when no indexed predicate is set.
+*Query cost model:* each predicate materializes a =BTreeSet<FrameKey>= from one index scan (or hash point lookup). Final result is set intersection, then sort + optional =limit=. Cost tracks selective indexes rather than full corpus decode. Full-table fallback only when no indexed predicate is set.
 
 ** Ingest paths
 :PROPERTIES:
 :CUSTOM_ID: ingest-paths
 :END:
 1. Path / multi-frame CON text (=append_trajectory_path= / =append_trajectory_str=) with =next_with_raw_span= when possible.
-2. *In-memory frames* (=append_trajectory_frames= / =extend_trajectory_frames=) for chemfiles → =ConFrame= → corpus without a temp file. Python: =append_trajectory_str= / =append_trajectory_frames=. C: =rkrdb_append_trajectory_str= / =rkrdb_append_trajectory_frame= (=RKRConFrame*=).
+2. *In-memory frames* (=append_trajectory_frames= / =extend_trajectory_frames=) for chemfiles -> =ConFrame= -> corpus without a temp file. Python: =append_trajectory_str= / =append_trajectory_frames=. C: =rkrdb_append_trajectory_str= / =rkrdb_append_trajectory_frame= (=RKRConFrame*=).
 3. Directory ingest (=ingest_directory=).
 
-=extend_trajectory_str= and =extend_trajectory_path= (no units stamp) store those same raw spans. Python =extend_trajectory= and C =rkrdb_extend_trajectory= are that path. A units stamp, and in-memory =extend_trajectory_frames=, write with readcon-core =FloatFormat::RoundTrip= because the original text is gone.
+=extend_trajectory_str= and =extend_trajectory_path= (without a units tag) store those same raw spans. Python =extend_trajectory= and C =rkrdb_extend_trajectory= are that path. A units tag, and in-memory =extend_trajectory_frames=, write with readcon-core =FloatFormat::RoundTrip= since the original text is gone.
 
-Stores already written at six decimal places are not migrated. Open and a later extend leave those rows byte for byte. A resume that hashes the original high-precision file misses and starts a new trajectory. A resume that hashes the stored six-decimal text hits the same trajectory when that text still parses. A mass near =1e-9= written at six decimals can become =0.000000=, which fails mass validation, so that stored spelling does not resume.
+Stores already written at six decimal places are not migrated. Open and a later extend leave those rows byte for byte. Resuming by hashing the original high-precision file misses and starts a new trajectory. Resuming by hashing the stored six-decimal text hits the same trajectory when that text still parses. A mass near =1e-9= written at six decimals can become =0.000000=, which fails mass validation, so that stored spelling does not resume.
 
 ** Reindex
 :PROPERTIES:
 :CUSTOM_ID: reindex
 :END:
-=ConCorpus::reindex= (CLI: =readcon-db reindex <corpus_dir>=) clears secondary DBs and rebuilds them from authoritative =frames= blobs---*schema upgrade path* after adding indexes. Safe to run twice (idempotent key sets). Frames and =traj_meta= are not deleted. =idx_topo= is rebuilt from =topo_by_frame= when every annotated trajectory records the same cutoff/graph/hops/method; mixed parameters error without a half-rebuild. Unannotated corpora leave =idx_topo= empty.
+=ConCorpus::reindex= (CLI: =readcon-db reindex <corpus_dir>=) clears secondary DBs and rebuilds them from authoritative =frames= blobs (the *schema upgrade path* after adding indexes). Safe to run twice (idempotent key sets). Frames and =traj_meta= are not deleted. =idx_topo= is rebuilt from =topo_by_frame= when every annotated trajectory records the same cutoff/graph/hops/method; mixed parameters error without a half-rebuild. Unannotated corpora leave =idx_topo= empty.
 
 ** Invariants
 :PROPERTIES:
@@ -112,10 +112,10 @@ Screening scalars and ingest rules live in *readcon-core* so this crate does not
 :PROPERTIES:
 :CUSTOM_ID: ecosystem
 :END:
-| Crate                                                      | Responsibility                                                                                               |
-|------------------------------------------------------------+--------------------------------------------------------------------------------------------------------------|
-| [[https://github.com/lode-org/readcon-core][readcon-core]] | CON/convel interchange, chemfiles ingress, multi-language hourglass ABI. CPC manuscript main claim.          |
-| *readcon-db* (this repo)                                   | Companion campaign store: corpora, indexes, mmap multi-reader, exact dedup, reindex. Not a second CPC paper. |
+| Crate                                                      | Responsibility                                                                                                  |
+|------------------------------------------------------------+-----------------------------------------------------------------------------------------------------------------|
+| [[https://github.com/lode-org/readcon-core][readcon-core]] | CON/convel interchange, chemfiles ingress, multi-language hourglass ABI. CPC manuscript main claim.             |
+| *readcon-db* (this repo)                                   | Companion campaign store: corpora, indexes, mmap multi-reader, exact dedup, reindex. Companion to the CPC repo. |
 
 ASE is calculator-only; not the campaign store. Fair ASE.db timings for a CPC appendix, if used, are the freeze in =paper/cpc/freeze/=.
 
@@ -129,56 +129,60 @@ Single trusted user on local disk for v1. No network protocol in v1.
 :PROPERTIES:
 :CUSTOM_ID: status
 :END:
-Shipped: frames, traj_meta, composition/energy/fmax/flags/natoms/symbol/hash indexes, =Select=, reindex, append frames, CLI/Python/C campaign select. ## Optional cooked SoA tier (=frames_soa=)
+Implemented: frames, traj_meta, composition/energy/fmax/flags/natoms/symbol/hash indexes, =Select=, reindex, append frames, CLI/Python/C campaign select.
 
-*Shipped (derived, non-authoritative):* RCSO is not authority. Each =FrameKey= may have a binary payload in LMDB DB =frames_soa= (magic =RCSO=, v1 LE POD header + f64 N×3 positions, optional forces/velocities, and on a current cook masses, constraints, the 3×3 cell, and symbol runs). Encode/decode: =cooked_soa::CookedSoa= from a parsed =ConFrame=. =CookedSoa::decode= still returns only the numeric columns.
+*** Optional cooked SoA tier (=frames_soa=)
+:PROPERTIES:
+:CUSTOM_ID: optional-cooked-soa-tier-frames_soa
+:END:
+*Implemented (derived, non-authoritative):* RCSO is not authority. Each =FrameKey= may have a binary payload in LMDB DB =frames_soa= (magic =RCSO=, v1 LE POD header + f64 Nx3 positions, optional forces/velocities, and on a current cook masses, constraints, the 3x3 cell, and symbol runs). Encode/decode: =cooked_soa::CookedSoa= from a parsed =ConFrame=. =CookedSoa::decode= still returns only the numeric columns.
 
-*** Why we still carry CON text (not a “fully equivalent blob”)
+*** Why we still carry CON text (not a "fully equivalent blob")
 :PROPERTIES:
 :CUSTOM_ID: why-we-still-carry-con-text-not-a-fully-equivalent-blob
 :END:
-RCSO is *not* a complete stand-in for a CON frame. A current cook copies masses, constraint bits, the cell, and symbol runs so =read_materialized= can skip the parse. JSON metadata, section structure, and the *exact UTF-8 bytes* stay in =frames=. Those are required for xxHash3 content addressing, composition/symbol indexes, CON export, and join/split fidelity. The tier's purpose is to *avoid CON parse on numeric extract* (=get_positions= / =get_forces= / =get_velocities= / =read_materialized=) when a valid cooked blob exists---not to drop =frames= storage. An older blob without the extended flag bits still decodes as positions and optional forces or velocities, and =read_materialized= parses CON. Deleting CON text while keeping RCSO is unsupported and fails =get_frame_text= / hash; keeping CON and deleting RCSO always works.
+RCSO is *not* a complete stand-in for a CON frame. A current cook copies masses, constraint bits, the cell, and symbol runs so =read_materialized= can skip the parse. JSON metadata, section structure, and the *exact UTF-8 bytes* stay in =frames=. Those are required for xxHash3 content addressing, composition/symbol indexes, CON export, and join/split fidelity. The tier's purpose is to *avoid CON parse on numeric extract* (=get_positions= / =get_forces= / =get_velocities= / =read_materialized=) when a valid cooked blob exists, rather than to drop =frames= storage. An older blob without the extended flag bits still decodes as positions and optional forces or velocities, and =read_materialized= parses CON. Deleting CON text while keeping RCSO is unsupported and fails =get_frame_text= / hash; keeping CON and deleting RCSO always works.
 
 | Rule            | Behavior                                                                                               |
 |-----------------+--------------------------------------------------------------------------------------------------------|
 | Authority       | UTF-8 CON text in `frames` only; xxHash3 / dedup / join-split / =reindex= ignore SoA                   |
 | Opt-in          | Default ingest does *not* cook; =cook_frame= / =recook_all= / =append_trajectory_path_cook(..., true)= |
-| Hot path        | Numeric getters prefer valid cooked (*no CON parse* on hit); corrupt/missing → parse CON               |
+| Hot path        | Numeric getters prefer valid cooked (*no CON parse* on hit); corrupt/missing -> parse CON              |
 | Discard         | =delete_cooked_soa=; reindex and select unaffected; CON text and hash unchanged                        |
 | Non-equivalence | JSON metadata and exact bytes live only in CON; a copied symbol run cannot substitute for missing =frames= |
-| DLPack          | Still *ephemeral* in-process views on =ConFrame=---not an LMDB value format                            |
+| DLPack          | Still *ephemeral* in-process views on =ConFrame=, never an LMDB value format                           |
 
 Roadmap (unchanged): parallel chunked reindex; optional multi-dtype SoA matrix.
 
-** ASE.db column ↔ readcon-db (competitive screening set)
+** ASE.db column <-> readcon-db (competitive screening set)
 :PROPERTIES:
 :CUSTOM_ID: ase.db-column-readcon-db-competitive-screening-set
 :END:
 Speed only matters if filters users already have in ASE.db exist. Architecture stays *non-SQL* (secondary LMDB DBs + intersection); the *feature claim* is campaign-column parity for CON-derivable fields.
 
-| ASE.db / common filter          | CON source                                      | readcon-db predicate / index                                       |
-|---------------------------------+-------------------------------------------------+--------------------------------------------------------------------|
-| =natoms=                        | atom count                                      | =natoms_range= / =idx_natoms=                                      |
-| =formula= / species             | multiset                                        | =exact_composition=, =element_*= / =idx_formula=, =idx_elem_count= |
-| symbol presence                 | symbols                                         | =require_symbol= / =idx_symbol=                                    |
-| =energy=                        | metadata =energy=                               | =energy_range= / =idx_energy=                                      |
-| forces present / =fmax=         | forces section / ‖F‖                            | =require_forces=, =fmax_range= / =idx_flags=, =idx_fmax=           |
-| velocities                      | section / data                                  | =require_velocities=                                               |
-| total mass                      | =masses_per_type= × counts                      | =mass_range= / =idx_mass=                                          |
-| cell volume                     | =lattice_vectors= or =boxl=+=angles=            | =volume_range= / =idx_volume=                                      |
-| =pbc=                           | metadata =pbc= (explicit only; missing ≠ match) | =pbc([x,y,z])= / =idx_pbc=                                         |
-| =time=, =timestep=              | reserved metadata                               | =time_range=, =timestep_range= / =idx_meta=                        |
-| =frame_index=                   | reserved metadata                               | =frame_index_range= / =idx_meta=                                   |
-| NEB bead/band                   | =neb_bead=, =neb_band=                          | =neb_bead_range=, =neb_band_range= / =idx_meta=                    |
-| =charge=, =magmom=              | optional JSON numbers                           | =charge_range=, =magmom_range= / =idx_meta=                        |
-| exact structure id              | CON blob                                        | =exact_hash= / xxHash3                                             |
-| topology up to relabelling      | =seams fingerprint= key                         | =topo_key= / =idx_topo=                                            |
-| =id= / row id                   | ---                                             | =FrameKey= (traj_id, frame_idx)                                    |
-| =unique_id= UUID                | ---                                             | *N/A (ASE bookkeeping)*; use content hash                          |
-| =ctime= / =mtime= / =age=       | ---                                             | *N/A (ASE bookkeeping)*                                            |
-| =user= / =calculator=           | ---                                             | *N/A* unless stored in CON metadata (not competitive set)          |
-| arbitrary =key_value_pairs= DSL | ---                                             | *N/A (no SQL DSL)*; reserved + charge/magmom cover screening       |
-| SQL =SELECT=                    | ---                                             | *N/A (architecture)*; use =Select= / CLI / Python                  |
+| ASE.db / common filter          | CON source                                       | readcon-db predicate / index                                       |
+|---------------------------------+--------------------------------------------------+--------------------------------------------------------------------|
+| =natoms=                        | atom count                                       | =natoms_range= / =idx_natoms=                                      |
+| =formula= / species             | multiset                                         | =exact_composition=, =element_*= / =idx_formula=, =idx_elem_count= |
+| symbol presence                 | symbols                                          | =require_symbol= / =idx_symbol=                                    |
+| =energy=                        | metadata =energy=                                | =energy_range= / =idx_energy=                                      |
+| forces present / =fmax=         | forces section / ‖F‖                             | =require_forces=, =fmax_range= / =idx_flags=, =idx_fmax=           |
+| velocities                      | section / data                                   | =require_velocities=                                               |
+| total mass                      | =masses_per_type= * counts                       | =mass_range= / =idx_mass=                                          |
+| cell volume                     | =lattice_vectors= or =boxl=+=angles=             | =volume_range= / =idx_volume=                                      |
+| =pbc=                           | metadata =pbc= (explicit only; missing != match) | =pbc([x,y,z])= / =idx_pbc=                                         |
+| =time=, =timestep=              | reserved metadata                                | =time_range=, =timestep_range= / =idx_meta=                        |
+| =frame_index=                   | reserved metadata                                | =frame_index_range= / =idx_meta=                                   |
+| NEB bead/band                   | =neb_bead=, =neb_band=                           | =neb_bead_range=, =neb_band_range= / =idx_meta=                    |
+| =charge=, =magmom=              | optional JSON numbers                            | =charge_range=, =magmom_range= / =idx_meta=                        |
+| exact structure id              | CON blob                                         | =exact_hash= / xxHash3                                             |
+| topology up to relabelling      | =seams fingerprint= key                          | =topo_key= / =idx_topo=                                            |
+| =id= / row id                   | n/a                                              | =FrameKey= (traj_id, frame_idx)                                    |
+| =unique_id= UUID                | n/a                                              | *N/A (ASE bookkeeping)*; use content hash                          |
+| =ctime= / =mtime= / =age=       | n/a                                              | *N/A (ASE bookkeeping)*                                            |
+| =user= / =calculator=           | n/a                                              | *N/A* unless stored in CON metadata (not competitive set)          |
+| arbitrary =key_value_pairs= DSL | n/a                                              | *N/A (no SQL DSL)*; reserved + charge/magmom cover screening       |
+| SQL =SELECT=                    | n/a                                              | *N/A (architecture)*; use =Select= / CLI / Python                  |
 
 =reindex= rebuilds *all* secondary indexes including mass/volume/pbc/meta.
 
@@ -196,10 +200,10 @@ A *single* LMDB environment cannot run concurrent =write_txn=s. For site-scale i
 
 1. =readcon-db shard-init /scratch/campaign --shards 256= once on the shared FS.
 2. Each rank opens *only its shard*. One writer owns each =shard_id= across the job (=traj_id % n_shards=). If many ranks share a shard id, each node keeps a private tree, =drain=s to a unique dest, then =join-drained=.
-3. Writers on *different shards never share a write lock* --- up to =n_shards= parallel commits on one filesystem (bounded by FS, not one LMDB mutex).
+3. Writers on *different shards never share a write lock*, allowing up to =n_shards= parallel commits on one filesystem (bounded by FS, not one LMDB mutex).
 4. Global queries: =shard-select= / =ShardedConCorpus::select= fans out read-only across shards (multi-reader MVCC per shard).
 
-Assign trajectory IDs so ~traj_id % n_shards == shard_id~ (CLI =shard-ingest= advances start-id accordingly). This is *partitioned embedded writers*, not Raft multi-master --- the right pattern for campaign uploads on Lustre/GPFS.
+Assign trajectory IDs so ~traj_id % n_shards == shard_id~ (CLI =shard-ingest= advances start-id accordingly). This is *partitioned embedded writers*, not Raft multi-master, which fits campaign uploads on Lustre/GPFS.
 
 ** H5MD interchange
 :PROPERTIES:
@@ -211,7 +215,7 @@ Assign trajectory IDs so ~traj_id % n_shards == shard_id~ (CLI =shard-ingest= ad
 :PROPERTIES:
 :CUSTOM_ID: lmdb-model-decision-hpc
 :END:
-*KEEP sharded LMDB (Heed).* Single-env multi-writer contradicts LMDB SWMR; HPC-scale uploads use *independent envs per shard* (MDHIM-style local backends / industry sharded-LMDB practice). Full rationale, citations (LMDB docs, MDHIM HotStorage'15, PapyrusKV, RocksDB contrast, HDF5/Zarr/ADIOS2/DAOS contrast), risks, and falsifiers: see the architecture note on sharded LMDB. Do *not* interpret “one write_txn per env” as “LMDB cannot do multi-process writes”---only that *partitioning is mandatory* for concurrent commits.
+*KEEP sharded LMDB (Heed).* Single-env multi-writer contradicts LMDB SWMR; HPC-scale uploads use *independent envs per shard* (MDHIM-style local backends / industry sharded-LMDB practice). Full rationale, citations (LMDB docs, MDHIM HotStorage'15, PapyrusKV, RocksDB contrast, HDF5/Zarr/ADIOS2/DAOS contrast), risks, and falsifiers: see the architecture note on sharded LMDB. Do *not* interpret "one write_txn per env" as "LMDB cannot do multi-process writes"; it only means *partitioning is mandatory* for concurrent commits.
 
 ** Compaction: join / split for analysis
 :PROPERTIES:

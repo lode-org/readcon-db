@@ -1,6 +1,6 @@
 #+OPTIONS: toc:nil num:nil
 
-* How-to --- corpus I/O by language
+* How-to: corpus I/O by language
 :PROPERTIES:
 :CUSTOM_ID: how-to-corpus-io-by-language
 :END:
@@ -96,4 +96,4 @@ Do not open one LMDB env from two writers. Partition with @@rst::doc:`/howto/cam
 :PROPERTIES:
 :CUSTOM_ID: units-and-h5md
 :END:
-Stamp incoming units on append; =collect_h5md= / =export_h5md= emit one =[T][N][3]= trajectory. CON text stays authoritative. @@rst::doc:`/howto/workflows`@@.
+Record incoming units on append; =collect_h5md= / =export_h5md= emit one =[T][N][3]= trajectory. CON text stays authoritative. @@rst::doc:`/howto/workflows`@@.

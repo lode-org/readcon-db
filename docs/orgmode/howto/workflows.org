@@ -60,7 +60,7 @@ Time on the file is dest =ps=: CON =header.time()=, or =i * timestep=, else the 
 :PROPERTIES:
 :CUSTOM_ID: con-native-default
 :END:
-Optimizers → *CON files* → =readcon-db= ingest → =select= / =get_frame= / C/=readcon= decode. No ASE on this path.
+Optimizers -> *CON files* -> =readcon-db= ingest -> =select= / =get_frame= / C/=readcon= decode. No ASE on this path.
 
 #+begin_src sh
 readcon-db ingest-dir /data/corpus /data/neb_runs
@@ -74,7 +74,7 @@ Metadata predicates use secondary indexes documented in @@rst::doc:`/explanation
 :PROPERTIES:
 :CUSTOM_ID: xyz-and-other-formats
 :END:
-Use *readcon-core chemfiles ingress* (=read_chemfiles=, =read_chemfiles_nth=, Rust/C =rkr_read_chemfiles*=) to obtain =ConFrame=s, write CON if needed, then ingest. Chemfiles converts format units on read (GRO nm → Å) and stamps line-2 =units= as Å / ps / amu; use =skip= / =step= / =read_step= rather than loading every frame. Do *not* use ASE as the XYZ reader for this stack. Peer docs: [[https://lode-org.github.io/readcon-core/][readcon-core]].
+Use *readcon-core chemfiles ingress* (=read_chemfiles=, =read_chemfiles_nth=, Rust/C =rkr_read_chemfiles*=) to obtain =ConFrame=s, write CON if needed, then ingest. Chemfiles converts format units on read (GRO nm to Å) and tags line-2 =units= as Å / ps / amu; use =skip= / =step= / =read_step= rather than loading every frame. Do *not* use ASE as the XYZ reader for this stack. Peer docs: [[https://lode-org.github.io/readcon-core/][readcon-core]].
 
 ** Optional XYZ /export/
 :PROPERTIES:
@@ -94,7 +94,7 @@ Legacy =examples/benchmarks/bench_ase_db.py= Cu2 stand-ins are unequal workloads
 :PROPERTIES:
 :CUSTOM_ID: fair-ase.db-vs-readcon-db-campaign
 :END:
-Use *=examples/benchmarks/fair_campaign.py=*: builds a multi-frame CON ladder from a real fixture, loads *the same frames* into ASE =.db= (via readcon geometry → =Atoms=) and *readcon-db*, records insert/extract/competitive select/8-reader timings, and checks *hit-count agreement* for symbol =Cu= and =natoms= range. Live results: JSON =ase_fair_campaign_{run}.json= and markdown table.
+Use *=examples/benchmarks/fair_campaign.py=*: builds a multi-frame CON ladder from a real fixture, loads *the same frames* into ASE =.db= (via readcon geometry -> =Atoms=) and *readcon-db*, records insert/extract/competitive select/8-reader timings, and checks *hit-count agreement* for symbol =Cu= and =natoms= range. Live results: JSON =ase_fair_campaign_{run}.json= and markdown table.
 
 #+begin_src sh
 # venv with ase + maturin-developed readcon / readcon_db
@@ -103,4 +103,4 @@ python examples/benchmarks/test_fair_select_parity.py
 python paper/cpc/scripts/gen_fair_table.py --check
 #+end_src
 
-Legacy =bench_ase_db.py= Cu2 timings are *unequal-workload* artifacts only. Interchange axis (parse CON): campaign JSON field =interchange= (readcon vs =ase.io.read=).
+Legacy =bench_ase_db.py= Cu2 timings are *unequal-workload* artifacts only. Interchange dimension (parse CON): campaign JSON field =interchange= (readcon vs =ase.io.read=).
